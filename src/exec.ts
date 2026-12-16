@@ -21,23 +21,37 @@ export interface RunResult {
   stderr: string;
   timedOut: boolean;
   durationMs: number;
+  /** Output beyond maxBuffer was dropped from stdout/stderr. Callers that parse them must not trust them. */
+  truncated: boolean;
 }
 
 /** Runs a program with an argv array (never a shell string). Resolves for any exit code. */
 export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<RunResult> {
   const started = Date.now();
   const max = opts.maxBuffer ?? 64 * 1024 * 1024;
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let child;
     try {
       child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) {
-      resolve({ code: null, signal: null, stdout: '', stderr: String(e), timedOut: false, durationMs: 0 });
+      resolve({ code: null, signal: null, stdout: '', stderr: String(e), timedOut: false, durationMs: 0, truncated: false });
       return;
     }
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;
+    let truncated = false;
+    let sinkError: Error | undefined;
+    const sink = (f: ((s: string) => void) | undefined, text: string) => {
+      if (!f || sinkError) return;
+      try {
+        f(text);
+      } catch (e) {
+        // A failing evidence sink (disk full, bad path) must stop the run and surface, not vanish in an event listener.
+        sinkError = e instanceof Error ? e : new Error(String(e));
+        kill();
+      }
+    };
     let timedOut = false;
     let timer: NodeJS.Timeout | undefined;
     const kill = () => {
@@ -58,20 +72,23 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
     child.stdout.on('data', (d: Buffer) => {
       size += d.length;
       if (size <= max) out.push(d);
-      opts.onStdout?.(outDecoder.write(d));
+      else truncated = true;
+      sink(opts.onStdout, outDecoder.write(d));
     });
     child.stderr.on('data', (d: Buffer) => {
       size += d.length;
       if (size <= max) err.push(d);
-      opts.onStderr?.(errDecoder.write(d));
+      else truncated = true;
+      sink(opts.onStderr, errDecoder.write(d));
     });
     child.stdin.on('error', () => undefined);
     child.on('error', (e) => {
       if (timer) clearTimeout(timer);
-      resolve({ code: null, signal: null, stdout: '', stderr: String(e), timedOut, durationMs: Date.now() - started });
+      resolve({ code: null, signal: null, stdout: '', stderr: String(e), timedOut, durationMs: Date.now() - started, truncated: false });
     });
     child.on('close', (code, signal) => {
       if (timer) clearTimeout(timer);
+      if (sinkError) return reject(sinkError);
       resolve({
         code,
         signal,
@@ -79,6 +96,7 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
         stderr: Buffer.concat(err).toString('utf8'),
         timedOut,
         durationMs: Date.now() - started,
+        truncated,
       });
     });
     if (opts.input !== undefined) child.stdin.end(opts.input);

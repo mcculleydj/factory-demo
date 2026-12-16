@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { TaskLock, type AgentConfig, type LoadedTask } from './config/schema.js';
 import { Container } from './container.js';
+import { grade } from './grade.js';
 import { git, mustOk } from './exec.js';
 import { matchesAny } from './glob.js';
 import { computeImageTag, homeOf, imageId, labelOf } from './image.js';
@@ -186,7 +187,8 @@ export async function validateTask(t: LoadedTask, opts: { agents?: AgentConfig[]
 
     const f2p: string[] = [];
     for (const id of [...allIds(B)].sort()) {
-      if (!matchesAny(fileOfId(id), cfg.tests.targetFiles)) continue;
+      // Membership in the fix tree matters: overlaying fix tests never deletes a base test the fix removed.
+      if (!fixTargetFiles.includes(fileOfId(id))) continue;
       const b = stable(B, id);
       const d = stable(D, id);
       if (b === 'flaky' && d === 'flaky') {
@@ -225,6 +227,15 @@ export async function validateTask(t: LoadedTask, opts: { agents?: AgentConfig[]
       coarseGrading: cfg.tests.format === 'exit-code',
       warnings,
     };
+    // The reference fix must pass through the real grader, whose execution context (fresh containers, only the
+    // files that hold locked IDs) differs from the shared-container runs above.
+    log('checking the reference fix through the grader');
+    const ref = await grade({ task: cfg, lock, imageTag: tag, runId: runId + 'r', patch: codePatch, fixTestDir });
+    const g = ref.summary;
+    if (g.badPatch || !g.target.passed || !g.regression.passed || g.regression.missing.length > 0) {
+      problems.push(`the reference fix does not pass the grader (target ${g.target.passed ? 'ok' : 'failed'}, regression failing ${g.regression.failing.length}, missing ${g.regression.missing.length}); the validation runs and the grading context disagree`);
+      return { eligible: false, problems, lock: null };
+    }
     if (opts.write !== false) writeFileSync(t.lockPath, JSON.stringify(lock, null, 2) + '\n');
     return { eligible: true, problems: [], lock };
   } finally {

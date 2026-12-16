@@ -67,6 +67,8 @@ export async function buildTaskImage(task: TaskConfig, repo: string, opts: { for
     if (opts.force || !(await imageId(tag))) {
       const df = path.join(mkdtempSync(path.join(tmpdir(), 'pilot-df-')), 'Dockerfile');
       writeFileSync(df, dockerfileFor(task, ws.baseTree));
+      // The repository's own .dockerignore is task data, not build policy. A Dockerfile-specific ignore file takes precedence over it.
+      writeFileSync(df + '.dockerignore', '');
       const r = await docker(['build', '-q', '-t', tag, '-f', df, ws.dir], { timeoutMs: 30 * 60_000 });
       rmSync(path.dirname(df), { recursive: true, force: true });
       if (r.code !== 0) throw new Error(`image build failed: ${(r.stderr || r.stdout).slice(-1500)}`);

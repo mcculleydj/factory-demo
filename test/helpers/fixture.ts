@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { docker, git, mustOk } from '../../src/exec.js';
 import { imageId } from '../../src/image.js';
 
-export type Variant = 'default' | 'network-test' | 'dep-change' | 'behavior-change' | 'flaky' | 'exit-code' | 'ticket-url';
+export type Variant = 'default' | 'network-test' | 'dep-change' | 'behavior-change' | 'flaky' | 'exit-code' | 'ticket-url' | 'deleted-test' | 'dockerignore';
 
 export interface Fixture {
   repo: string;
@@ -113,7 +113,13 @@ export async function buildFixture(opts: { variant?: Variant; baseImage: string;
     'src/util.js': util,
     'test/slug.test.js': slugTestsBase,
     'test/util.test.js': utilTests(),
+    // Tracked although the image's ignore rules match it: extraction must not report it as deleted.
+    'node_modules/vendored/index.js': 'export const v = 1;\n',
   };
+  if (variant === 'deleted-test') {
+    baseFiles['test/old.test.js'] = `${header}import { slugify } from '../src/slug.js';\ntest('old check', () => assert.equal(slugify('  x'), 'x'));\n`;
+  }
+  if (variant === 'dockerignore') baseFiles['.dockerignore'] = '.git\ntest\nsrc\n';
   if (variant === 'network-test') {
     baseFiles['test/net.test.js'] = `${header}import net from 'node:net';
 test('reaches the internet', async () => {
@@ -147,6 +153,7 @@ test('flips every run', () => {
   }
   if (variant === 'dep-change') fixFiles['package-lock.json'] = '{"lockfileVersion":3,"packages":{"x":{}}}\n';
   write(repo, { ...fixFiles, ...fixTests });
+  if (variant === 'deleted-test') rmSync(path.join(repo, 'test/old.test.js'));
   const fixCommit = await commit(repo, 'fix slugify', '2026-03-01T00:00:00Z');
 
   write(repo, { 'src/util.js': (fixFiles['src/util.js'] ?? util) + '// later\n' });

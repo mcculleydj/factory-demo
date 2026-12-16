@@ -14,6 +14,8 @@ export interface EnvPolicyInput {
   /** Names of credential variables passed by name from the host. */
   secretEnv: string[];
   hostEnv: NodeJS.ProcessEnv;
+  /** Variable names baked into the image. A task image must not smuggle in a stub endpoint either. */
+  imageEnv?: string[];
 }
 
 export function checkEnvPolicy(i: EnvPolicyInput): string[] {
@@ -23,6 +25,7 @@ export function checkEnvPolicy(i: EnvPolicyInput): string[] {
       ['the host environment', Object.keys(i.hostEnv)],
       ['the agent environment', Object.keys(i.specEnv)],
       ['the credential names', i.secretEnv],
+      ['the image environment', i.imageEnv ?? []],
     ];
     for (const [label, names] of where) {
       for (const n of names) if (FORBIDDEN_IN_REAL.test(n)) problems.push(`${n} is set in ${label}; it is for stub and smoke runs only`);

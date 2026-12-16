@@ -33,8 +33,10 @@ export class Container {
   private constructor(readonly name: string) {}
 
   static async create(o: ContainerOptions): Promise<Container> {
+    const uid = await uidOf(o.image, o.user);
     const args = [
       'create',
+      '--pull', 'never',
       '--name', o.name,
       '--network', o.network,
       '--user', o.user,
@@ -43,7 +45,7 @@ export class Container {
       '--memory', o.memory ?? '2g',
       '--pids-limit', String(o.pids ?? 512),
       '--init',
-      '--tmpfs', `${o.home}:rw,exec,mode=0700,size=256m,uid=${await uidOf(o.image, o.user)}`,
+      '--tmpfs', `${o.home}:rw,exec,mode=0700,size=256m,uid=${uid}`,
       '--tmpfs', '/tmp:rw,exec,mode=1777,size=256m',
       '-w', o.workdir ?? '/work',
       '-e', `HOME=${o.home}`,
@@ -88,6 +90,20 @@ export class Container {
     }
   }
 
+  /**
+   * Runs a shell command and proves it was launched: a marker file is created first. If the command
+   * fails and no marker exists, docker (not the command) failed, which must not be charged to the code under test.
+   */
+  async execLaunched(cmd: string, o: ExecOptions = {}): Promise<RunResult> {
+    const marker = `/tmp/.pilot-launch-${Math.random().toString(36).slice(2)}`;
+    const r = await this.exec(['sh', '-c', `: > ${marker}; ${cmd}`], o);
+    if (r.code !== 0 && !r.timedOut) {
+      const seen = await this.exec(['test', '-e', marker], { user: o.user, timeoutMs: 30_000 });
+      if (seen.code !== 0) throw new Error(`docker could not run a command in ${this.name}: ${(r.stderr || seen.stderr).trim().slice(0, 300)}`);
+    }
+    return r;
+  }
+
   async exec(argv: string[], o: ExecOptions = {}): Promise<RunResult> {
     const args = ['exec'];
     if (o.user) args.push('--user', o.user);
@@ -128,8 +144,10 @@ async function uidOf(image: string, user: string): Promise<string> {
   const k = image + '|' + user;
   const hit = uidCache.get(k);
   if (hit) return hit;
-  const r = await docker(['run', '--rm', '--network', 'none', '--user', user, '--entrypoint', 'id', image, '-u']);
-  const uid = r.code === 0 ? r.stdout.trim() : '1000';
+  const r = await docker(['run', '--pull', 'never', '--rm', '--network', 'none', '--user', user, '--entrypoint', 'id', image, '-u']);
+  const uid = r.stdout.trim();
+  if (r.code !== 0 || !/^\d+$/.test(uid)) throw new Error(`cannot resolve the uid of user ${user} in ${image}: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
+  if (uid === '0') throw new Error(`user ${user} in ${image} resolves to uid 0; agent and grader code must not run as root`);
   uidCache.set(k, uid);
   return uid;
 }

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { git, mustOk, run } from './exec.js';
+import { git, mustOk } from './exec.js';
 
 export const PILOT_IDENT = ['-c', 'user.name=pilot', '-c', 'user.email=pilot@localhost'];
 const FIXED_DATE = '2000-01-01T00:00:00Z';
@@ -35,10 +35,15 @@ export async function isAncestor(repo: string, a: string, b: string): Promise<bo
 export async function prepareWorkspace(repo: string, baseCommit: string, ignore: readonly string[], parentDir?: string): Promise<Workspace> {
   const commit = await resolveCommit(repo, baseCommit);
   const dir = mkdtempSync(path.join(parentDir ?? tmpdir(), 'pilot-ws-'));
-  const tarPath = path.join(dir, '..', path.basename(dir) + '.tar');
-  await mustOk(git(['archive', '--format=tar', '-o', tarPath, commit], { cwd: repo }), 'git archive');
-  await mustOk(run('tar', ['-xf', tarPath, '-C', dir]), 'tar extract');
-  rmSync(tarPath, { force: true });
+  // Not `git archive`: it applies export-ignore and export-subst, which change the tree.
+  const idxDir = mkdtempSync(path.join(tmpdir(), 'pilot-idx-'));
+  try {
+    const env = { GIT_INDEX_FILE: path.join(idxDir, 'index') };
+    await mustOk(git(['read-tree', commit], { cwd: repo, env }), 'git read-tree');
+    await mustOk(git(['checkout-index', '-a', '-f', '--prefix=' + dir + '/'], { cwd: repo, env }), 'git checkout-index');
+  } finally {
+    rmSync(idxDir, { recursive: true, force: true });
+  }
   await mustOk(git(['init', '-q', '-b', 'main'], { cwd: dir }), 'git init');
   mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });
   appendFileSync(path.join(dir, '.git', 'info', 'exclude'), ignore.join('\n') + '\n');

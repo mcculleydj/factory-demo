@@ -25,10 +25,13 @@ export const TestsConfig = z.object({
   /** Test files whose fix-commit versions define the target set (globs). */
   targetFiles: z.array(z.string()).min(1),
   /**
-   * Command run in /work. {file} runs it once per file; {files} once for all files.
-   * {result} is replaced by the result file path (junit / generic-json formats).
+   * Command run in /work once per test file. {file} is the shell-quoted file path and {result} the
+   * result file path (junit / generic-json formats). Per-file runs are what let results be attributed to files.
    */
-  command: z.string().min(1),
+  command: z
+    .string()
+    .min(1)
+    .refine((c) => !c.includes('{files}'), '{files} is not supported: the command runs once per file, use {file}'),
   format: z.enum(['junit', 'generic-json', 'exit-code']),
   timeoutSec: z.number().int().positive().default(300),
 });

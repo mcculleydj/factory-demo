@@ -59,7 +59,7 @@ export interface RunOutcome {
 
 const rid = (): string => Math.random().toString(36).slice(2, 10);
 
-async function extractTree(c: Container, repoObjects: string, ignore: readonly string[]): Promise<{ gitRoot: string; workDir: string; tree: string; cleanup: () => void }> {
+async function extractTree(c: Container, repoObjects: string, ignore: readonly string[], baseTree: string): Promise<{ gitRoot: string; workDir: string; tree: string; cleanup: () => void }> {
   const root = mkdtempSync(path.join(tmpdir(), 'pilot-tree-'));
   const workDir = path.join(root, 'work');
   const gitRoot = path.join(root, 'repo');
@@ -75,14 +75,18 @@ async function extractTree(c: Container, repoObjects: string, ignore: readonly s
   writeFileSync(path.join(gitRoot, '.git', 'info', 'exclude'), ignore.join('\n') + '\n');
   const env = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
   const gd = ['--git-dir', path.join(gitRoot, '.git'), '--work-tree', workDir, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+  // Seed the index with the base tree: files the base tracks stay tracked even when an ignore rule
+  // matches them, so they are neither dropped nor reported as deleted.
+  await mustOk(git([...gd, 'read-tree', baseTree], { cwd: workDir, env }), 'git read-tree base');
   await mustOk(git([...gd, 'add', '-A'], { cwd: workDir, env }), 'git add agent tree');
   const wt = await mustOk(git([...gd, 'write-tree'], { cwd: workDir, env }), 'git write-tree');
   return { gitRoot, workDir, tree: wt.stdout.trim(), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 async function objectsDirOf(repo: string): Promise<string> {
-  const r = await mustOk(git(['rev-parse', '--absolute-git-dir'], { cwd: repo }), 'git dir');
-  return path.join(r.stdout.trim(), 'objects');
+  // Ask git for the shared object store: in a linked worktree the git dir holds no objects.
+  const r = await mustOk(git(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: repo }), 'git objects dir');
+  return r.stdout.trim();
 }
 
 function proxyLogText(entries: ProxyEntry[]): string {
@@ -142,7 +146,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
   try {
     if (!harnessFailure && spec) {
       if (req.lock.taskHash !== t.hash) throw new HarnessError('task_validation', 'task.lock.json does not match the task config; run validate again');
-      const envProblems = checkEnvPolicy({ mode: req.mode, specEnv: spec.env, secretEnv: spec.secretEnv, hostEnv: req.hostEnv });
+      const envProblems = checkEnvPolicy({ mode: req.mode, specEnv: spec.env, secretEnv: spec.secretEnv, hostEnv: req.hostEnv, imageEnv: await imageEnvNames(req.hooks?.agentImage ?? req.imageTag) });
       if (envProblems.length > 0) throw new HarnessError('isolation_preflight', envProblems.join('; '));
       const allowedHosts = [...spec.allowedHosts, ...(req.hooks?.extraAllowedHosts ?? [])];
       infra = await startInfra({ runId: id, allowedHosts, hostMap: req.hooks?.hostMap, proxyImage: req.hooks?.proxyImage });
@@ -190,6 +194,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
       stderr = r.stderr;
       agentExit = r.code;
       timedOut = r.timedOut;
+      if (r.truncated) throw new HarnessError('watchdog', 'agent output exceeded the capture limit, so the transcript is incomplete and cannot be classified');
 
       const log = await infra.proxyLog();
       // Entries before this point are the preflight's own probes, not the agent's traffic.
@@ -199,14 +204,14 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
       attached = await container.networks();
       await container.kill();
 
-      tree = await extractTree(container, await objectsDirOf(t.repoPath), cfg.image.ignore);
+      tree = await extractTree(container, await objectsDirOf(t.repoPath), cfg.image.ignore, req.lock.baseTree);
       const entries = await diffEntries(tree.gitRoot, req.lock.baseTree, tree.tree);
       changedPaths = entries.map((e) => e.path);
       deletedPaths = entries.filter((e) => e.status === 'D').map((e) => e.path);
       noChanges = entries.length === 0;
       const san = sanitize(entries, { testGlobs: [...cfg.tests.baseFiles, ...cfg.tests.targetFiles], protectedGlobs: cfg.protectedPaths });
       dropped = san.dropped;
-      patchText = await buildPatch(tree.gitRoot, req.lock.baseTree, tree.tree, san.kept);
+      patchText = await buildPatch(tree.gitRoot, req.lock.baseTree, entries, san.kept);
       referencePatch = (await mustOk(git(['diff', '--binary', '--no-renames', req.lock.baseCommit, req.lock.fixCommit], { cwd: t.repoPath }), 'reference diff')).stdout;
 
       if (Buffer.byteLength(patchText) > cfg.maxPatchBytes) {
@@ -225,7 +230,9 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
     if (e instanceof HarnessError) harnessFailure = { stage: e.stage, cause: e.message };
     else harnessFailure = { stage: container ? 'grader' : 'container_start', cause: e instanceof Error ? e.message : String(e) };
   } finally {
-    await Promise.allSettled([container?.remove(), infra?.stop()]);
+    // The agent endpoint must be gone before the network can be removed.
+    await Promise.allSettled([container?.remove()]);
+    await Promise.allSettled([infra?.stop()]);
     tree?.cleanup();
     if (fixTestDir) rmSync(fixTestDir, { recursive: true, force: true });
     for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });

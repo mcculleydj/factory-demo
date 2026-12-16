@@ -87,7 +87,7 @@ export function classify(i: ClassifyInput): Classification {
 
   const invalid: { reason: InvalidReason; text: string }[] = [];
   if (i.contamination.length > 0) invalid.push({ reason: 'contaminated', text: i.contamination.map((c) => `${c.kind}: ${c.detail}`).join('; ') });
-  const wrong = mainModels.filter((m) => !m.startsWith(i.pinnedModel));
+  const wrong = mainModels.filter((m) => m !== i.pinnedModel);
   if (wrong.length > 0) invalid.push({ reason: 'non_pinned_main_model', text: `main loop ran on ${[...new Set(wrong)].join(', ')} instead of ${i.pinnedModel}` });
   else if (proof === 'ambiguous') invalid.push({ reason: 'model_unprovable', text: 'several models reported and none can be attributed to the main loop' });
   else if (proof === 'none' || mainModels.length === 0) invalid.push({ reason: 'model_unprovable', text: 'no evidence of which model ran the main loop' });

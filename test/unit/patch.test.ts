@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sanitize, type DiffEntry } from '../../src/patch.js';
 
-const e = (p: string, extra: Partial<DiffEntry> = {}): DiffEntry => ({ path: p, status: 'M', oldMode: '100644', newMode: '100644', ...extra });
+const e = (p: string, extra: Partial<DiffEntry> = {}): DiffEntry => ({ path: p, status: 'M', oldMode: '100644', newMode: '100644', oldSha: '0'.repeat(40), newSha: '1'.repeat(40), ...extra });
 const opts = { testGlobs: ['test/**', '*.test.js'], protectedGlobs: ['tests.config.json', '.github/'] };
 
 describe('patch sanitize', () => {

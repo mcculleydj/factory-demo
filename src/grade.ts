@@ -56,7 +56,12 @@ async function freshGrader(i: GradeInput, phase: string): Promise<Container> {
       home: homeOf(i.task),
       memory: '2g',
     });
-    await c.start();
+    try {
+      await c.start();
+    } catch (e) {
+      await c.remove();
+      throw e;
+    }
     return c;
   } catch (e) {
     throw new HarnessError('grader', e instanceof Error ? e.message : String(e));
@@ -73,7 +78,7 @@ async function applyPatch(c: Container, i: GradeInput): Promise<{ ok: boolean; l
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
-  const r = await c.exec(['git', 'apply', '--whitespace=nowarn', '/opt/pilot-grade/agent.patch'], { cwd: '/work', timeoutMs: 60_000 });
+  const r = await c.execLaunched('git apply --whitespace=nowarn /opt/pilot-grade/agent.patch', { cwd: '/work', timeoutMs: 60_000 });
   return { ok: r.code === 0, log: r.stdout + r.stderr };
 }
 
@@ -106,17 +111,19 @@ export async function grade(i: GradeInput): Promise<GradeResult> {
     for (const id of i.lock.p2p) {
       const st = regRun.tests.get(id);
       const fileBroken = regRun.files.find((f) => f.file === fileOfId(id))?.fileFailure ?? false;
-      if (st === 'pass') continue;
-      if (st === 'fail' || fileBroken) failing.push(id);
-      else missing.push(id);
+      // A file that failed as a whole vetoes every ID in it, whatever statuses were reported.
+      if (fileBroken || st === 'fail') failing.push(id);
+      else if (st === undefined || st === 'skip') missing.push(id);
     }
 
     tgt = await freshGrader(i, 'tgt');
-    await applyPatch(tgt, i);
+    const appliedAgain = await applyPatch(tgt, i);
+    if (!appliedAgain.ok) return { summary: { ...base, badPatch: true }, regression: detail(regRun), target: empty, patchApplyLog: applied.log + '\n[target phase]\n' + appliedAgain.log, durationMs: Date.now() - started };
     await tgt.cpIn(i.fixTestDir + '/.', '/work');
     const f2pFiles = unique(i.lock.f2p.map(fileOfId));
     const tgtRun = await runTestFiles(tgt, i.task.tests, f2pFiles, user);
-    const targetPassed = i.lock.f2p.length > 0 && i.lock.f2p.every((id) => tgtRun.tests.get(id) === 'pass');
+    const brokenFiles = new Set(tgtRun.files.filter((f) => f.fileFailure).map((f) => f.file));
+    const targetPassed = i.lock.f2p.length > 0 && i.lock.f2p.every((id) => tgtRun.tests.get(id) === 'pass' && !brokenFiles.has(fileOfId(id)));
     const loadError = tgtRun.files.some((f) => f.fileFailure);
 
     return {

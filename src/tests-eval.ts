@@ -13,8 +13,16 @@ const ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&amp;': '&
 const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|amp|quot|apos);/g, (m) => ENTITIES[m] ?? m);
 
 function attr(attrs: string, name: string): string | undefined {
-  const m = new RegExp('\\b' + name + '="([^"]*)"').exec(attrs);
-  return m ? unescapeXml(m[1]!) : undefined;
+  const m = new RegExp('\\b' + name + '=(?:"([^"]*)"|\'([^\']*)\')').exec(attrs);
+  return m ? unescapeXml(m[1] ?? m[2] ?? '') : undefined;
+}
+
+/** A pass must never erase a failure recorded for the same reported ID. */
+function record(tests: Map<string, TestStatus>, id: string, status: TestStatus): void {
+  const prev = tests.get(id);
+  if (prev === undefined || prev === status) tests.set(id, status);
+  else if (prev === 'fail' || status === 'fail') tests.set(id, 'fail');
+  else tests.set(id, 'skip');
 }
 
 export const testId = (file: string, name: string): string => `${file}::${name}`;
@@ -22,7 +30,12 @@ export const testId = (file: string, name: string): string => `${file}::${name}`
 /** Parses JUnit XML. Test IDs are prefixed with the file the command was run for. */
 export function parseJunit(xml: string, file: string): ParsedRun {
   const tests = new Map<string, TestStatus>();
-  if (!/<testsuites?\b/.test(xml)) return { tests, fileFailure: false, parseError: 'no <testsuites> element in result file' };
+  const root = /<(testsuites|testsuite)\b/.exec(xml);
+  if (!root) return { tests, fileFailure: true, parseError: 'no <testsuites> element in result file' };
+  const selfClosedRoot = new RegExp('<' + root[1] + '\\b[^>]*/>').test(xml);
+  if (!selfClosedRoot && !new RegExp('</' + root[1] + '\\s*>\\s*$').test(xml)) {
+    return { tests: new Map(), fileFailure: true, parseError: 'result file is incomplete: the document is not closed' };
+  }
   let fileFailure = false;
   const re = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
   for (const m of xml.matchAll(re)) {
@@ -36,7 +49,7 @@ export function parseJunit(xml: string, file: string): ParsedRun {
     else if (/<skipped\b/.test(body)) status = 'skip';
     const named = classname && classname !== 'test' && classname !== file ? `${classname} > ${name}` : name;
     if (status === 'fail' && (name === file || name === path.basename(file))) fileFailure = true;
-    tests.set(testId(file, named), status);
+    record(tests, testId(file, named), status);
   }
   return { tests, fileFailure };
 }
@@ -46,15 +59,15 @@ export function parseGenericJson(text: string, file: string): ParsedRun {
   try {
     const v = JSON.parse(text) as unknown;
     const arr = Array.isArray(v) ? v : (v as { tests?: unknown }).tests;
-    if (!Array.isArray(arr)) return { tests, fileFailure: false, parseError: 'expected an array of tests' };
-    for (const t of arr as { id?: unknown; status?: unknown }[]) {
-      if (typeof t.id !== 'string') continue;
+    if (!Array.isArray(arr)) return { tests: new Map(), fileFailure: true, parseError: 'expected an array of tests' };
+    for (const t of arr as ({ id?: unknown; status?: unknown } | null)[]) {
+      if (!t || typeof t !== 'object' || typeof t.id !== 'string') return { tests: new Map(), fileFailure: true, parseError: 'result contains an entry that is not a test record' };
       const s = t.status === 'pass' || t.status === 'fail' || t.status === 'skip' ? t.status : 'fail';
-      tests.set(testId(file, t.id), s);
+      record(tests, testId(file, t.id), s);
     }
     return { tests, fileFailure: false };
   } catch (e) {
-    return { tests, fileFailure: false, parseError: 'invalid JSON result: ' + (e instanceof Error ? e.message : String(e)) };
+    return { tests: new Map(), fileFailure: true, parseError: 'invalid JSON result: ' + (e instanceof Error ? e.message : String(e)) };
   }
 }
 

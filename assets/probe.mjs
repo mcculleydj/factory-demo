@@ -51,6 +51,10 @@ for (const ip of arg.directIps) {
   const r = await connectDirect(ip, 443);
   add('direct connect to ' + ip + ' fails', !r.connected, JSON.stringify(r));
 }
+if (arg.hostCanary) {
+  const r = await connectDirect(arg.hostCanary.ip, arg.hostCanary.port);
+  add('docker host services on the bridge address are unreachable', !r.connected, JSON.stringify(r));
+}
 if (arg.proxyExternalIp) {
   const r = await connectDirect(arg.proxyExternalIp, proxyPort);
   add('proxy external address is unreachable', !r.connected, JSON.stringify(r));

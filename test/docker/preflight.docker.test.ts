@@ -31,6 +31,7 @@ describe('preflight proofs and fail-closed behavior', () => {
       'proxy denies non-443 CONNECT',
       'proxy denies plain HTTP',
       'tunnel to model.test is established',
+      'docker host services on the bridge address are unreachable',
       'no host mounts',
       'no docker socket or host paths',
       'container environment holds only allowlisted names',
