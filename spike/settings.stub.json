@@ -1,0 +1,13 @@
+{
+  "customModels": [
+    {
+      "model": "claude-sonnet-4-5",
+      "displayName": "Stub",
+      "id": "custom:stub",
+      "baseUrl": "http://infra:8080",
+      "apiKey": "sk-ant-DUMMY-stage0-0000000000000000",
+      "provider": "anthropic",
+      "maxOutputTokens": 8192
+    }
+  ]
+}

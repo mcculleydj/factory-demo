@@ -1,0 +1,1 @@
+[exec] Folder trust is required and this folder is not trusted, so its own hooks, MCP servers, skills, droids and AGENTS.md were not loaded. Add it to trustedFolders in ~/.factory/settings.json to load them.
