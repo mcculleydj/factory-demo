@@ -10,6 +10,7 @@ CLI that replays already-fixed bugs against a coding agent, grades it with the t
 - Nothing that spends credits runs before Stage 3. In Stage 3 each credit-spending run needs your approval of that specific run first: I show the exact command, pinned model, budget cap and estimate, and wait. Approval of one run does not cover later runs.
 - Default test runs use the fake agent and a PATH-stubbed `droid`/`claude`; a guard test fails if a real binary is invoked. Tests that run real CLIs are tagged `real-cli` and run explicitly. Docker-dependent tests are tagged `docker` and run explicitly.
 - After each stage I stop and wait for your go-ahead before starting the next.
+- `FACTORY_API_BASE_URL` is for stub and smoke runs only and must never be set on a real run. It is not in the real-run environment allowlist, only the smoke-mode adapter may set it, and the preflight fails closed (`harness_error`, `isolation_preflight`) if it, or any `FACTORY_API_BASE_URL*` variable, is present in the environment of a real run. Tested.
 
 ## Architecture
 ```
@@ -114,7 +115,7 @@ flowchart LR
    - `contaminated`: evidence that something got through. That means a successful non-allowlisted fetch in a tool result, a successful server-side web tool call, the fix SHA or upstream identifiers in tool results or agent-visible input, or an allowed tunnel outside the allowlist or a route found by the post-run check.
 3. `pass`, or `fail` with reason: `target_failed`, `regression`, `regression_missing`, `no_changes`, `bad_patch`, `timeout`, `agent_crash`.
 - Timeout: a valid-so-far run is `fail/timeout` regardless. The tree is still graded and recorded as `graded_at_timeout`, never counted as a pass. Partial model proof is flagged `model_proof_partial`.
-- Flags (additive, never change the outcome): `network_denied` (host summary), `tamper`, `interface_coupled`, `coarse_grading`, `flaky_excluded`, `permission_denied_out_of_spec`, `model_proof_partial`, `patch_redacted`, `secret_in_output`, `redaction_backstop_hit`. Denied requests are graded normally.
+- Flags (additive, never change the outcome): `network_denied` (host summary), `tamper`, `interface_coupled`, `coarse_grading`, `flaky_excluded`, `permission_denied_out_of_spec`, `model_proof_partial`, `patch_redacted`, `secret_in_output`, `redaction_backstop_hit`, and `network_assurance_limited` (present on every run; see Known limits). Denied requests are graded normally.
 - The agent's "done" claim is recorded and never graded.
 
 ## Evidence bundle and UX
@@ -147,6 +148,7 @@ results/<suite-run>/<task>/<agent>/attempt-<n>/
 ## Known limits
 - Flags and event fields were verified against the stub in Stage 0 (see `docs/stage0-findings.md`). Not verified: real authentication (claude `setup-token`, real `FACTORY_API_KEY`) and any hosts it adds, auxiliary or fallback model calls and how each CLI labels them, API errors and thinking or caching behavior, and real credit accounting. Stage 3 settles these.
 - Timeout `partial` model proof has a small unflushed-event gap.
+- **"No internet" cannot be claimed.** Once the model provider's API host is allowlisted, the agent has a shell, a valid key and a route to a host that may offer server-side web search or fetch, and the proxy sees only `CONNECT host:443`, not paths or content. So isolation is host-level, not content-level. Every `result.json` carries the flag `network_assurance_limited` and every `summary.md` opens with a standing notice saying this. v1 detects only what is visible without inspecting TLS: nonzero server-side search/fetch counters in the usage data (claude `server_tool_use.web_search_requests` and `web_fetch_requests`, `modelUsage.webSearchRequests`); search or fetch tool calls in the transcript (droid `WebSearch`/`FetchUrl`, claude `WebSearch`/`WebFetch`) despite being disabled; shell commands in the transcript that contain a URL, the allowlisted host name, or the proxy variables; and upstream repo, issue, PR or fix-SHA identifiers in tool results. Evidence of a successful use is `contaminated` as already specified; the rest is flagged. Undetectable in v1: an agent calling the provider's server-side tools directly from its shell with obfuscated commands, since the request content is hidden in TLS. No fix is built in v1.
 - Memorization is reduced, not removed. The proxy sees hostnames, not content, so contamination requires observable evidence.
 - No quality review in v1; risk is signals only. Redaction is exact-match plus best-effort patterns, so a secret transformed in an unanticipated way can survive; the backstop only catches registered values and their listed encodings.
 
