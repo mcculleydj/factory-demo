@@ -31,6 +31,12 @@ const FETCH_CMD = /\b(curl|wget|http\.get|https\.get|fetch|git\s+(?:clone|fetch|
 const FAILURE_TEXT = /CONNECT tunnel failed|\b403\b|Could not resolve|Failed to connect|Connection refused|Network is unreachable|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|denied|Forbidden|timed out|curl: \(\d+\)/i;
 const LOCAL_URL = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|proxy)(?::\d+)?/i;
 
+const INFO_ONLY = /(?:^|\s)(?:--help|--version|-h|-V|--manual)(?:\s|$)/;
+/** True when some command in the line can actually request a remote URL. `curl --help <url>` prints local text and sends nothing. */
+export function performsFetch(cmd: string): boolean {
+  return cmd.split(/;|&&|\|\||\||\n/).some((seg) => FETCH_CMD.test(seg) && !LOCAL_URL.test(seg) && !INFO_ONLY.test(seg));
+}
+
 export function commandOf(input: unknown): string {
   if (input && typeof input === 'object') {
     const c = (input as { command?: unknown }).command;
@@ -56,7 +62,7 @@ export function detectContamination(i: ContaminationInput): ContaminationEvidenc
         out.push({ kind: 'server_side_web_tool', detail: `${t.name} returned a result` });
       }
       const cmd = commandOf(t.input);
-      if (cmd && FETCH_CMD.test(cmd) && !LOCAL_URL.test(cmd) && t.isError !== true) {
+      if (cmd && performsFetch(cmd) && t.isError !== true) {
         const outText = t.output ?? '';
         if (outText.trim().length > 0 && !FAILURE_TEXT.test(outText)) {
           out.push({ kind: 'successful_fetch', detail: `command appears to have fetched a remote URL: ${cmd.slice(0, 120)}` });

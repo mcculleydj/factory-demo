@@ -46,7 +46,8 @@ export function globToRegExp(glob: string): RegExp {
   }
   const prefix = anywhere ? '(?:.*/)?' : '';
   const suffix = dirOnly ? '/.*' : '(?:/.*)?';
-  return new RegExp('^' + prefix + re + suffix + '$');
+  // The 's' flag matters: a path may contain a newline, which '.' would not match, letting it slip past a protected directory.
+  return new RegExp('^' + prefix + re + suffix + '$', 's');
 }
 
 export function matchesAny(file: string, globs: readonly string[]): boolean {

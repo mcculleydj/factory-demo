@@ -146,6 +146,8 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
   try {
     if (!harnessFailure && spec) {
       if (req.lock.taskHash !== t.hash) throw new HarnessError('task_validation', 'task.lock.json does not match the task config; run validate again');
+      // The lock was derived and the reference fix proven in this exact image; grading in another one proves nothing.
+      if (req.lock.imageTag !== req.imageTag) throw new HarnessError('task_validation', `run image ${req.imageTag} is not the validated image ${req.lock.imageTag}; rebuild and validate again`);
       const envProblems = checkEnvPolicy({ mode: req.mode, specEnv: spec.env, secretEnv: spec.secretEnv, hostEnv: req.hostEnv, imageEnv: await imageEnvNames(req.hooks?.agentImage ?? req.imageTag) });
       if (envProblems.length > 0) throw new HarnessError('isolation_preflight', envProblems.join('; '));
       const allowedHosts = [...spec.allowedHosts, ...(req.hooks?.extraAllowedHosts ?? [])];

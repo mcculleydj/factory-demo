@@ -63,4 +63,4 @@ export async function runTestFiles(c: Container, tests: TaskConfig['tests'], fil
   return out;
 }
 
-export const fileOfId = (id: string): string => id.slice(0, id.indexOf('::'));
+export const fileOfId = (id: string): string => decodeURIComponent(id.slice(0, id.indexOf('::')));

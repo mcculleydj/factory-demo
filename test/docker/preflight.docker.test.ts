@@ -95,7 +95,7 @@ describe('infrastructure faults are harness errors, never fails', () => {
     expect(r.classification).toMatchObject({ outcome: 'harness_error', reason: 'container_start' });
   });
   it('grader container cannot start', async () => {
-    const r = await scenario(w, 'fix-correctly', { imageTag: 'pilot-does-not-exist:0', hooks: { agentImage: w.imageTag } });
+    const r = await scenario(w, 'fix-correctly', { imageTag: 'pilot-does-not-exist:0', lock: { ...w.lock, imageTag: 'pilot-does-not-exist:0' }, hooks: { agentImage: w.imageTag } });
     expect(r.classification).toMatchObject({ outcome: 'harness_error', reason: 'grader' });
   });
   it('the task lock does not match the task', async () => {

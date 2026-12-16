@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
@@ -135,6 +135,16 @@ export function git(args: string[], opts: RunOptions = {}): Promise<RunResult> {
   return run('git', args, {
     ...opts,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', ...opts.env },
+  });
+}
+
+/** Raw stdout bytes of a git command; the string-based helpers decode as UTF-8 and would corrupt binary blobs. */
+export function gitBytes(args: string[], cwd: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' } }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`git ${args.slice(0, 2).join(' ')} failed: ${stderr.toString('utf8').trim().slice(0, 400) || err.message}`));
+      else resolve(stdout);
+    });
   });
 }
 

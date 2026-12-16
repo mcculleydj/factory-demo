@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { TaskLock, type AgentConfig, type LoadedTask } from './config/schema.js';
 import { Container } from './container.js';
 import { grade } from './grade.js';
-import { git, mustOk } from './exec.js';
+import { git, gitBytes, mustOk } from './exec.js';
 import { matchesAny } from './glob.js';
 import { computeImageTag, homeOf, imageId, labelOf } from './image.js';
 import { runTestFiles, fileOfId, type TestRun } from './testrun.js';
@@ -34,12 +34,23 @@ async function listFiles(repo: string, rev: string, globs: readonly string[]): P
   return r.stdout.split('\0').filter((f) => f && matchesAny(f, globs));
 }
 
+/** Copies the fix tree's test files byte for byte, with their git modes. Reading blobs as strings would corrupt binary fixtures. */
 export async function stageFixTests(repo: string, fixCommit: string, files: string[]): Promise<string> {
   const dir = mkdtempSync(path.join(tmpdir(), 'pilot-fixtests-'));
-  for (const f of files) {
-    const blob = await mustOk(git(['show', `${fixCommit}:${f}`], { cwd: repo }), `git show ${f}`);
-    mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
-    writeFileSync(path.join(dir, f), blob.stdout);
+  if (files.length === 0) return dir;
+  const wanted = new Set(files);
+  const tree = (await gitBytes(['ls-tree', '-r', '-z', '--full-tree', fixCommit], repo)).toString('utf8');
+  for (const entry of tree.split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t');
+    const [mode, , sha] = entry.slice(0, tab).split(' ');
+    const name = entry.slice(tab + 1);
+    if (!wanted.has(name)) continue;
+    const dest = path.join(dir, name);
+    mkdirSync(path.dirname(dest), { recursive: true });
+    const blob = await gitBytes(['cat-file', 'blob', sha!], repo);
+    if (mode === '120000') symlinkSync(blob.toString('utf8'), dest);
+    else writeFileSync(dest, blob, { mode: mode === '100755' ? 0o755 : 0o644 });
+    if (mode !== '120000') chmodSync(dest, mode === '100755' ? 0o755 : 0o644);
   }
   return dir;
 }
@@ -88,6 +99,9 @@ function allIds(v: Variant): Set<string> {
 export async function validateTask(t: LoadedTask, opts: { agents?: AgentConfig[]; repeats?: number; write?: boolean; log?: (s: string) => void } = {}): Promise<ValidationResult> {
   const log = opts.log ?? (() => undefined);
   const n = opts.repeats ?? 3;
+  if (!Number.isInteger(n) || n < 2 || n > 20) {
+    return { eligible: false, problems: [`repeats must be an integer from 2 to 20 (flaky tests cannot be detected with fewer than 2 runs), got ${String(n)}`], lock: null };
+  }
   const problems: string[] = [];
   const warnings: string[] = [];
   const cfg = t.config;
@@ -167,9 +181,13 @@ export async function validateTask(t: LoadedTask, opts: { agents?: AgentConfig[]
     }
     const aPass = [...allIds(A)].filter((id) => stable(A, id) === 'pass');
     if (aPass.length === 0) problems.push('no base test passes offline on the base commit');
-    const aOut = A.runs[0]!.files.map((f) => f.log).join('\n');
-    const aFailing = [...allIds(A)].filter((id) => stable(A, id) === 'fail' || A.runs[0]!.files.some((f) => f.fileFailure));
-    if (aFailing.length > 0 && NETWORK_ERRORS.test(aOut)) problems.push('tests appear to need network access (offline failures mention DNS or connection errors)');
+    // Any variant, any repeat: a network-needing test may exist only in the fix tests (B, D) or fail in a later run.
+    const needsNetwork = [A, B, C, D].some((v) =>
+      v.runs.some((r) =>
+        r.files.some((f) => (f.fileFailure || [...r.tests].some(([id, st]) => st === 'fail' && fileOfId(id) === f.file)) && NETWORK_ERRORS.test(f.log)),
+      ),
+    );
+    if (needsNetwork) problems.push('tests appear to need network access (offline failures mention DNS or connection errors)');
 
     const flaky = new Set<string>();
     const p2p: string[] = [];

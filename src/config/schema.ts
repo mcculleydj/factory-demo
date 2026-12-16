@@ -3,7 +3,18 @@ import path from 'node:path';
 import { z } from 'zod';
 import { sha256, stableStringify } from '../util.js';
 
-const isoDate = z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'must be an ISO date');
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+/** Date.parse rolls 2026-02-31 over to March and accepts free-form dates and local times, all of which would shift a cutoff check. */
+export function isRealIsoDate(s: string): boolean {
+  const m = ISO_DATE.exec(s);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const probe = new Date(Date.UTC(y, mo - 1, d));
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== mo - 1 || probe.getUTCDate() !== d) return false;
+  if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59 || (m[6] !== undefined && Number(m[6]) > 59))) return false;
+  return !Number.isNaN(Date.parse(s));
+}
+const isoDate = z.string().refine(isRealIsoDate, 'must be a real ISO 8601 date (YYYY-MM-DD) or a date-time with Z or an offset');
 
 export const DEFAULT_DEPENDENCY_FILES = [
   'package-lock.json',

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { docker, git, mustOk } from '../../src/exec.js';
 import { imageId } from '../../src/image.js';
 
-export type Variant = 'default' | 'network-test' | 'dep-change' | 'behavior-change' | 'flaky' | 'exit-code' | 'ticket-url' | 'deleted-test' | 'dockerignore';
+export type Variant = 'default' | 'network-test' | 'dep-change' | 'behavior-change' | 'flaky' | 'exit-code' | 'ticket-url' | 'deleted-test' | 'dockerignore' | 'late-network';
 
 export interface Fixture {
   repo: string;
@@ -147,6 +147,18 @@ test('flips every run', () => {
 
   const fixFiles: Record<string, string> = { 'src/slug.js': slugFixed, 'src/trim.js': trim };
   const fixTests: Record<string, string> = { 'test/slug.test.js': slugTestsFix() };
+  if (variant === 'late-network') {
+    // Exists only in the fix tree, so only variants B and D ever run it.
+    fixTests['test/late-net.test.js'] = `${header}import net from 'node:net';
+test('reaches the internet', async () => {
+  await new Promise((resolve, reject) => {
+    const s = net.connect(443, '93.184.216.34', resolve);
+    s.setTimeout(3000, () => reject(new Error('ETIMEDOUT')));
+    s.on('error', reject);
+  });
+});
+`;
+  }
   if (variant === 'behavior-change') {
     fixFiles['src/util.js'] = util.replace('Math.min(hi, Math.max(lo, n))', 'Math.min(hi - 1, Math.max(lo, n))');
     fixTests['test/util.test.js'] = utilTests().replace("assert.equal(clamp(50, 0, 10), 10)", "assert.equal(clamp(50, 0, 10), 9)");

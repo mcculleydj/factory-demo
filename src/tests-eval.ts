@@ -25,7 +25,11 @@ function record(tests: Map<string, TestStatus>, id: string, status: TestStatus):
   else tests.set(id, 'skip');
 }
 
-export const testId = (file: string, name: string): string => `${file}::${name}`;
+/**
+ * A test ID is `<file>::<name>`. The file part is escaped so that a '::' in a path cannot be
+ * mistaken for the separator; names may contain '::' freely (the first separator ends the file).
+ */
+export const testId = (file: string, name: string): string => `${file.replace(/%/g, '%25').replace(/:/g, '%3A')}::${name}`;
 
 /** Parses JUnit XML. Test IDs are prefixed with the file the command was run for. */
 export function parseJunit(xml: string, file: string): ParsedRun {
