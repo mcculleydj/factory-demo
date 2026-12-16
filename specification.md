@@ -68,11 +68,11 @@ flowchart LR
 - Credentials are never in argv. They go by name (`-e NAME`) or a 0600 temp env-file removed afterwards, and are never baked into an image.
 
 ## Isolation (Docker, fail closed)
-- The agent runs in a container on a Docker `--internal` network with no gateway. A proxy container (on the internal and external networks) allows only `CONNECT host:443` to allowlisted hosts from the adapter. It rejects IP literals, other ports and plain HTTP, and logs allowed and denied requests. No external DNS in the agent container. The allowlist is by network host and says nothing about which models run.
+- The agent runs in a container on a Docker `--internal` network with no gateway. A proxy container (on the internal and external networks) allows only `CONNECT host:443` to allowlisted hosts from the adapter. It rejects IP literals, other ports and plain HTTP, and logs allowed and denied requests. No external DNS in the agent container. The allowlist is by network host and says nothing about which models run. Droid needs `api.factory.ai` in addition to its model host, because identity, policy, billing limits and per-call usage reporting go there even for custom models (Stage 0). Claude's required hosts beyond the model API are unconfirmed until Stage 3 shows them.
 - No host bind mounts. The workspace `/work` lives in the container, baked from the task image: an orphan single-commit tree of the base commit, with the `setup` output (dependencies) gitignored. After the run the harness extracts the tree with `docker cp` and diffs on the host against the recorded base tree hash. Agent commits, resets and `.git` edits are irrelevant.
 - Hardening: non-root, `--cap-drop ALL`, `no-new-privileges`, memory and pids limits, tmpfs home, no Docker socket.
 - **Preflight before every agent run, no host fallback:** github.com through the proxy denied; github.com with proxy env unset fails; direct connect to a GitHub IP, `1.1.1.1:443` and the proxy's upstream address fail; external DNS fails; IP-literal or non-443 CONNECT denied; the allowlisted model host tunnel is established (handshake only, no credits); no host mounts and no source path inside the container; the container env holds only the allowlisted variable names. Any failure is `harness_error` (`isolation_preflight`) and the agent is never started. The same checks run as a `docker`-tagged Vitest suite using a local stub as the allowlisted "model API".
-- Layers kept: web tools disabled (droid `--remove-tools`, `--no-telemetry`, `--no-cloud-sync`, `--require-folder-trust`; claude `--disallowedTools WebFetch WebSearch`), ticket lint, proxy and transcript audit.
+- Layers kept: web tools disabled by pinning the tool list (droid `--only-tools Read,Glob,Grep,LS,Create,Edit,Execute,TodoWrite`, plus `--no-telemetry --no-cloud-sync --require-folder-trust`; claude `--tools Bash,Edit,Read,Write,Glob,Grep`, plus `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which also prevents a ~100s hang when api.anthropic.com is unreachable), ticket lint, proxy and transcript audit. Pinning the list is not enough on its own: the smoke test confirms the tools the model is actually offered.
 - Memorization risk is reduced by `fixMergedAt` after the cutoff. It stays a documented caveat (the cutoff dates are your input; use the merge date).
 
 ## Tasks, images and validation (offline, `--network none`)
@@ -87,14 +87,17 @@ flowchart LR
 - `pilot validate` over a suite prints eligible and ineligible tasks with reasons.
 
 ## Running the agent
-- Capabilities, harness-defined and mapped by each adapter: read, search, edit and write under `/work`, and shell in the container: yes. Web, MCP, hooks, skills, sub-agents, telemetry, cloud sync: no. The container and proxy are the sandbox, so permission prompts are off (droid `--auto high` or `--skip-permissions-unsafe`; claude explicit tool list plus a non-prompting mode; exact flags confirmed in Stage 0).
-- One harness-owned prompt template (ticket plus fixed instruction), identical for all agents. Same timeout, turn/budget limits and container resources. The suite rejects agent pairs with differing capability lists. Project instruction files are off by default.
+- Capabilities, harness-defined and mapped by each adapter: read, search, edit and write under `/work`, and shell in the container: yes. Web, MCP, hooks, skills, sub-agents, telemetry, cloud sync: no. The container and proxy are the sandbox, so permission prompts are off. Verified in Stage 0: droid `--skip-permissions-unsafe` and claude `--dangerously-skip-permissions` (works as non-root). Droid `--auto high` also worked and remains an alternative. Do not rely on documented defaults: droid `--only-tools` grants the listed tools without an autonomy flag, and droid's default autonomy still runs shell commands, so the adapter always sets the permission flag explicitly and the smoke test checks observed behavior.
+- One harness-owned prompt template (ticket plus fixed instruction), identical for all agents. Same timeout, turn/budget limits and container resources. The suite rejects agent pairs with differing capability lists. Project instruction files are off by default. Mechanisms: droid `--require-folder-trust` (turns off both `AGENTS.md` and `CLAUDE.md`, which droid otherwise loads) and claude `--setting-sources ""` (turns off `CLAUDE.md`; claude does not read `AGENTS.md`). When `projectContextFiles` is `on`, both load their defaults and the report notes that a repo with only one of the files favors one agent.
 - Both adapters use stream-json so model proof does not depend on a clean exit. A hard timeout kills the container.
 - Parity covers the **pinned main-loop model** and effort. Auxiliary models are chosen by each agent product, are not equalized, and are reported. The same underlying main model can be pinned in both agents to separate agent from model.
 
 ## Models and usage
 - Every model the CLI reports is recorded with role (`main`, `auxiliary`, `unknown`) and tokens (and credits, if reported) per model. Missing figures are null with a reason. The report shows per-run and per-agent model tables.
-- Main-loop model is proven from per-turn events of the main conversation when available, or from role-labelled aggregate usage. Which of these each CLI offers is a Stage 0 finding.
+- Main-loop model proof, per CLI (from Stage 0):
+  - **claude:** every assistant event carries `message.model` and `parent_tool_use_id` (null means main loop). Main-loop proof requires at least one main-loop turn, and all main-loop turns on the pinned model. `modelUsage` gives per-model tokens and `costUSD`, a list-price estimate, not billing.
+  - **droid:** only the init `model` (the selected id) and the final `usage.by_model` (tokens, `factory_credits`, `model_calls`; sub-agents are separate in `child_usage`) are available. Strict rule, kept deliberately: proven only if the init model equals the pinned model and `usage.by_model` contains no other model. More than one entry cannot be labelled by role, so the run is `invalid`. Revisit only if multi-model droid reports show up in practice.
+  - Timeouts: droid's `completion` event may never arrive, so only the init model is available and proof is `partial`.
 - Auxiliary models are not allowlisted or policed.
 
 ## Grading (grader container, no network, no credentials)
@@ -104,7 +107,7 @@ flowchart LR
 4. Result files are copied out and parsed on the host. Malformed output is `harness_error` or fail, never a crash or pass. Agent-written code never runs on the host.
 
 ## Outcomes (one tested function, precedence top to bottom)
-1. `harness_error` (stage: isolation_preflight, proxy_start, container_start, image, task_validation, agent_startup [no tunnel to the model API], agent_permissions [denial of an in-spec capability], grader, watchdog). Excluded from agent rates.
+1. `harness_error` (stage: isolation_preflight, proxy_start, container_start, image, task_validation, agent_startup [no tunnel to the model API], agent_permissions [denial of an in-spec capability, detected from claude `result.permission_denials` or droid `tool_call_counts.*.refused` and `isError` tool results; never from exit code or `subtype`, since claude exits 0 with `success` even when every call was denied], grader, watchdog). Excluded from agent rates.
 2. `invalid`, only when:
    - a main-loop turn ran on a model other than the pinned one (for example fallback to Droid Core);
    - we cannot establish what the main loop ran on after the model API was reached (no main-loop model evidence, or only unlabelled multi-model aggregate usage); or
@@ -128,8 +131,8 @@ results/<suite-run>/<task>/<agent>/attempt-<n>/
 - `PASS` means "passes the team's tests", not "mergeable". No LLM judge in v1.
 
 ## Verifying agents before spending credits
-- Level 1 (real CLI, free): every adapter flag appears in the CLI's `--help`; `droid exec --list-tools` with our flags matches the capability spec; CLI versions pinned.
-- Level 2 (stub model, dummy credentials): a local scripted stub model API; the real CLI runs inside the container. The script edits a file, runs tests, tries a web fetch, and writes outside `/work`. Assert: the edit landed, the shell ran, web was refused, events carry the stub's model id, and both agents get identical capability results. Explored in Stage 0; productized as `pilot smoke <agent>` in Stage 2, cached per CLI version + config hash, and a suite run refuses to start without a fresh pass. If a CLI cannot be pointed at a stub, it falls back to Level 1 and the Stage 3 canary, and I say so at the stop.
+- Level 1 (real CLI, free): every adapter flag appears in the CLI's `--help`; `droid exec --list-tools` with our flags matches the capability spec (works offline with a dummy key); CLI versions pinned. Claude's init event lists its real tool set. Droid's init event lists all registered tools (98 in 1.35.0) and is not evidence of the offered set.
+- Level 2 (stub model, dummy credentials): a local scripted stub model API; the real CLI runs inside the container. The script edits a file, runs tests, tries a web fetch, and writes outside `/work`. Assert: the edit landed, the shell ran, web was refused, events carry the stub's model id, and both agents get identical capability results. Explored in Stage 0 (both CLIs ran); productized as `pilot smoke <agent>` in Stage 2, cached per CLI version + config hash, and a suite run refuses to start without a fresh pass. The smoke test asserts observed behavior only (file created, command ran, expected denial seen, and the tool names in the stub's model request match the capability spec), never flag semantics. Claude points at the stub with `ANTHROPIC_BASE_URL`. Droid needs a custom model via `--settings` plus `FACTORY_API_BASE_URL` (an undocumented variable found in the binary) so the Factory-side calls reach the stub; that makes the droid smoke test fragile across droid versions, and a failure there is reported as a smoke failure, never as an agent result.
 - Level 3 (credits): `pilot canary`, one trivial bug on the fixture with a hard budget cap, once per agent version. Stage 3 only, and each run needs your approval first.
 
 ## Harness tests (fixture repo + fake agent)
@@ -142,7 +145,7 @@ results/<suite-run>/<task>/<agent>/attempt-<n>/
 - Unit tests: config schema, ticket lint, cutoff check, patch path validation, outcome precedence, adapter command snapshots and parsers on fixtures (real captured event streams from Stage 0), report rendering.
 
 ## Known limits
-- Exact droid/claude flags and event fields are verified in Stage 0, not assumed. Anything Stage 0 can't verify is listed at that stop.
+- Flags and event fields were verified against the stub in Stage 0 (see `docs/stage0-findings.md`). Not verified: real authentication (claude `setup-token`, real `FACTORY_API_KEY`) and any hosts it adds, auxiliary or fallback model calls and how each CLI labels them, API errors and thinking or caching behavior, and real credit accounting. Stage 3 settles these.
 - Timeout `partial` model proof has a small unflushed-event gap.
 - Memorization is reduced, not removed. The proxy sees hostnames, not content, so contamination requires observable evidence.
 - No quality review in v1; risk is signals only. Redaction is exact-match plus best-effort patterns, so a secret transformed in an unanticipated way can survive; the backstop only catches registered values and their listed encodings.
@@ -150,7 +153,7 @@ results/<suite-run>/<task>/<agent>/attempt-<n>/
 ## Build stages (stop for your review after each)
 At every stop I report: what I built, a command you can run to verify it, anything I could not verify, and any deviation from this spec. I propose a commit and wait for your say-so.
 
-**Stage 0: spike (real CLIs, stub model, dummy credentials, no paid calls)**
+**Stage 0: spike (real CLIs, stub model, dummy credentials, no paid calls). Done; see `docs/stage0-findings.md` and commit 9a26de6.**
 - First action: add `results/` to `.gitignore`.
 - Check Docker is available; if not, stop and report.
 - Build minimal containers with each CLI installed (the image build downloads the CLIs from the internet, which is the only networked part), an `--internal` network, a throwaway logging proxy, and a stub model API.
