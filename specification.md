@@ -1,0 +1,173 @@
+# pilot-in-a-box: specification
+
+CLI that replays already-fixed bugs against a coding agent, grades it with the team's own tests, and keeps the evidence behind every verdict. TypeScript on Node 22, ESM, Vitest. Runtime deps: `zod` only. Everything else is `node:` builtins plus the `git` and `docker` CLIs via `execFile` (never shell strings). Nothing repo-specific in core code.
+
+## Hard rules
+- Never read, print or commit `.env`. Credentials are read from the host process environment only.
+- No commit or push without your say-so. At each stage stop I propose a commit and wait.
+- The only edit to your `.gitignore` is adding the line `results/`. Your existing README change and the rest of `.gitignore` are left alone.
+- Real `droid` and `claude` binaries may run in two situations. In Stage 0 and in `pilot smoke` (Stage 2) they run against a stub model, with dummy credentials, inside the container: no real credentials, no mounted `~/.factory` or `~/.claude`, empty tmpfs home. In Stage 3 they run with real credentials, but only for a specific run you have approved.
+- Nothing that spends credits runs before Stage 3. In Stage 3 each credit-spending run needs your approval of that specific run first: I show the exact command, pinned model, budget cap and estimate, and wait. Approval of one run does not cover later runs.
+- Default test runs use the fake agent and a PATH-stubbed `droid`/`claude`; a guard test fails if a real binary is invoked. Tests that run real CLIs are tagged `real-cli` and run explicitly. Docker-dependent tests are tagged `docker` and run explicitly.
+- After each stage I stop and wait for your go-ahead before starting the next.
+
+## Architecture
+```
+src/
+  cli.ts            # pilot validate | smoke | run | report | show | build-image | canary
+  config/schema.ts  # zod: task + suite config (JSON)
+  image.ts          # task image + agent overlay image
+  workspace.ts      # orphan base-commit tree used as the image build context
+  net.ts            # docker network + filtering proxy lifecycle, preflight
+  agents/{types,droid,claude,fake}.ts
+  exec.ts           # spawn/docker run with timeout + reliable kill
+  transcript.ts     # stream-json parsing, evidence extraction (tolerates truncated lines)
+  redact.ts         # secret registry + streaming redactor
+  evidence.ts       # the only code that writes under results/ (goes through redact.ts)
+  grade.ts          # container grading
+  tests-eval.ts     # F2P/P2P derivation + result-format parsers (junit, json)
+  outcome.ts        # single classification function (precedence below)
+  signals.ts        # objective risk signals
+  run.ts            # one task x agent x attempt
+  report.ts         # index.json, summary.md, `show`
+test/ + fixtures/   # fixture repo builder, fake agent, stub model API, stub proxy log
+```
+Adapter interface (small): `buildCommand({promptFile, model, effort, capabilities}) -> {cmd,args,env}` and `parseEvents(stream) -> {models: [{id, role: main|auxiliary|unknown, usage}], mainLoop: {models[], proof}, toolEvents[], permissionDenials[]}`. Adapters never touch git, docker, grading or the results directory.
+
+```mermaid
+flowchart LR
+  V[validate-task] --> L[task.lock.json]
+  I[build-image] --> R[run]
+  L --> R
+  R --> P[preflight]
+  P --> C[agent ctr]
+  C --> D[tree + patch]
+  D --> G[grader ctr]
+  G --> E[evidence bundle]
+  E --> S[summary / show]
+```
+
+## Task and suite config
+- Task: `repo`, `baseCommit`, `fixCommit`, `fixMergedAt`, `ticket` (md), `image` (base image + `setup`), `tests: {baseFiles, targetFiles, command, resultFile, format, timeout}`, `protectedPaths`, optional `humanBaseline`, `timeoutSec`.
+- Suite: `agents[]` (id, adapter, pinned `model`, `effort`, `trainingCutoff`), `capabilities`, `repeats` (default 1), `projectContextFiles: off|on` (default off for all agents).
+- Ticket lint rejects URLs, `#123` / `owner/repo#123` refs and commit SHAs. No repo-name rule.
+- Validation rejects a task whose `fixMergedAt` is on or before any suite model's `trainingCutoff`.
+
+## Results directory
+- Fixed default `./results`. The first action of Stage 0 adds the single line `results/` to `.gitignore`.
+- The harness refuses to start any command that writes results unless `git check-ignore -q results/` succeeds (also for `--out` overrides). Tested in a temp repo.
+- Results contain customer source. They stay local and are never uploaded.
+
+## Redaction of credentials
+- Every credential value the harness passes to a container is registered in a secret registry (minimum length enforced; a shorter secret is refused as unsafe to redact).
+- `redact.ts` matches each registered value plus its base64, base64url, URL-encoded, JSON-escaped and shell-quoted forms, and best-effort generic patterns (`Authorization:`/Bearer values, well-known token prefixes). A match becomes `[REDACTED:<NAME>]`.
+- Streaming with a held-back tail so a secret split across chunk boundaries is still caught.
+- `evidence.ts` is the only writer under `results/`. Everything goes through it: transcripts, proxy and test logs, command output, error stacks, `result.json`, reference patch, ticket copy, summary text, and terminal output.
+- Parsing and grading use unredacted data in memory. The unredacted agent patch is held outside the bundle for grading and deleted afterwards. If redaction altered the stored patch, the run is flagged `patch_redacted` (the stored copy is for display and will not apply) and `secret_in_output`.
+- Backstop: after writing, the bundle is scanned for every registered value and its encodings. A hit is scrubbed in place, loudly warned, and flagged `redaction_backstop_hit`; the grade is unaffected. The test suite asserts the backstop never fires in the tested scenarios.
+- Credentials are never in argv. They go by name (`-e NAME`) or a 0600 temp env-file removed afterwards, and are never baked into an image.
+
+## Isolation (Docker, fail closed)
+- The agent runs in a container on a Docker `--internal` network with no gateway. A proxy container (on the internal and external networks) allows only `CONNECT host:443` to allowlisted hosts from the adapter. It rejects IP literals, other ports and plain HTTP, and logs allowed and denied requests. No external DNS in the agent container. The allowlist is by network host and says nothing about which models run.
+- No host bind mounts. The workspace `/work` lives in the container, baked from the task image: an orphan single-commit tree of the base commit, with the `setup` output (dependencies) gitignored. After the run the harness extracts the tree with `docker cp` and diffs on the host against the recorded base tree hash. Agent commits, resets and `.git` edits are irrelevant.
+- Hardening: non-root, `--cap-drop ALL`, `no-new-privileges`, memory and pids limits, tmpfs home, no Docker socket.
+- **Preflight before every agent run, no host fallback:** github.com through the proxy denied; github.com with proxy env unset fails; direct connect to a GitHub IP, `1.1.1.1:443` and the proxy's upstream address fail; external DNS fails; IP-literal or non-443 CONNECT denied; the allowlisted model host tunnel is established (handshake only, no credits); no host mounts and no source path inside the container; the container env holds only the allowlisted variable names. Any failure is `harness_error` (`isolation_preflight`) and the agent is never started. The same checks run as a `docker`-tagged Vitest suite using a local stub as the allowlisted "model API".
+- Layers kept: web tools disabled (droid `--remove-tools`, `--no-telemetry`, `--no-cloud-sync`, `--require-folder-trust`; claude `--disallowedTools WebFetch WebSearch`), ticket lint, proxy and transcript audit.
+- Memorization risk is reduced by `fixMergedAt` after the cutoff. It stays a documented caveat (the cutoff dates are your input; use the merge date).
+
+## Tasks, images and validation (offline, `--network none`)
+- `build-image` is the only networked step. Build context is the base-commit tree only (no fix, no team tests, no history). It runs `setup`, labels the base tree hash, and tags by hash of (base commit, setup, base image digest, lockfile). The agent image is the task image plus the agent CLI layer. The agent and the grader never get registry access.
+- A fix that needs new dependencies is unsupported in v1; validation rejects it.
+- **Test sets from four runs, each repeated N=3:** A = base code + base test files; C = fix code + base test files; D = base code + fix test files; B = fix code + fix test files.
+  - P2P (regression) = passing in A and C. F2P (target) = passing in B and not passing in D (failed, missing or load error).
+  - Flaky tests are dropped from P2P and flagged; a flaky F2P rejects the task.
+  - Also checked: image tree hash equals base tree; existing tests run offline with more than 0 passing; F2P tests that are `load_error` in D mark the task `interface_coupled`; tests that need network are rejected.
+  - The derived sets go to `task.lock.json` (test IDs, tree hashes, run count), included in the task hash. Grading reads the lock and never recomputes.
+- Per-test IDs need a structured result format (JUnit XML or JSON). An exit-code-only config is accepted as `coarse_grading` and flagged (it can't enforce P2P by ID).
+- `pilot validate` over a suite prints eligible and ineligible tasks with reasons.
+
+## Running the agent
+- Capabilities, harness-defined and mapped by each adapter: read, search, edit and write under `/work`, and shell in the container: yes. Web, MCP, hooks, skills, sub-agents, telemetry, cloud sync: no. The container and proxy are the sandbox, so permission prompts are off (droid `--auto high` or `--skip-permissions-unsafe`; claude explicit tool list plus a non-prompting mode; exact flags confirmed in Stage 0).
+- One harness-owned prompt template (ticket plus fixed instruction), identical for all agents. Same timeout, turn/budget limits and container resources. The suite rejects agent pairs with differing capability lists. Project instruction files are off by default.
+- Both adapters use stream-json so model proof does not depend on a clean exit. A hard timeout kills the container.
+- Parity covers the **pinned main-loop model** and effort. Auxiliary models are chosen by each agent product, are not equalized, and are reported. The same underlying main model can be pinned in both agents to separate agent from model.
+
+## Models and usage
+- Every model the CLI reports is recorded with role (`main`, `auxiliary`, `unknown`) and tokens (and credits, if reported) per model. Missing figures are null with a reason. The report shows per-run and per-agent model tables.
+- Main-loop model is proven from per-turn events of the main conversation when available, or from role-labelled aggregate usage. Which of these each CLI offers is a Stage 0 finding.
+- Auxiliary models are not allowlisted or policed.
+
+## Grading (grader container, no network, no credentials)
+1. The host validates the diff (no traversal or symlinks; drop edits to `protectedPaths`, test globs and `.git`, recorded as `tamper`), then copies the patch and the team's files into a fresh container from the task image.
+2. Apply the patch (`bad_patch` on failure). **Regression run:** restore test files to base versions and run; every P2P ID must pass; a missing ID is `regression_missing`.
+3. **Target run:** overlay the fix-version target files and run; every F2P ID must pass. A load error is `target_failed` with detail `load_error` and does not affect the regression result.
+4. Result files are copied out and parsed on the host. Malformed output is `harness_error` or fail, never a crash or pass. Agent-written code never runs on the host.
+
+## Outcomes (one tested function, precedence top to bottom)
+1. `harness_error` (stage: isolation_preflight, proxy_start, container_start, image, task_validation, agent_startup [no tunnel to the model API], agent_permissions [denial of an in-spec capability], grader, watchdog). Excluded from agent rates.
+2. `invalid`, only when:
+   - a main-loop turn ran on a model other than the pinned one (for example fallback to Droid Core);
+   - we cannot establish what the main loop ran on after the model API was reached (no main-loop model evidence, or only unlabelled multi-model aggregate usage); or
+   - `contaminated`: evidence that something got through. That means a successful non-allowlisted fetch in a tool result, a successful server-side web tool call, the fix SHA or upstream identifiers in tool results or agent-visible input, or an allowed tunnel outside the allowlist or a route found by the post-run check.
+3. `pass`, or `fail` with reason: `target_failed`, `regression`, `regression_missing`, `no_changes`, `bad_patch`, `timeout`, `agent_crash`.
+- Timeout: a valid-so-far run is `fail/timeout` regardless. The tree is still graded and recorded as `graded_at_timeout`, never counted as a pass. Partial model proof is flagged `model_proof_partial`.
+- Flags (additive, never change the outcome): `network_denied` (host summary), `tamper`, `interface_coupled`, `coarse_grading`, `flaky_excluded`, `permission_denied_out_of_spec`, `model_proof_partial`, `patch_redacted`, `secret_in_output`, `redaction_backstop_hit`. Denied requests are graded normally.
+- The agent's "done" claim is recorded and never graded.
+
+## Evidence bundle and UX
+```
+results/<suite-run>/<task>/<agent>/attempt-<n>/
+  result.json   agent.patch   reference.patch   ticket.md
+  transcript.jsonl   proxy.log   tests/{regression,target}.json + logs
+```
+- `result.json` is schema-versioned: outcome and ordered `reasons` with evidence paths; target x/y and regression a/b with failing test IDs; pinned model vs all models seen (role, tokens, credits) and main-loop proof state; wall time split into agent and grading; flags; contamination evidence; `parity` (capabilities, flags used, CLI versions); reproduction info (image tag, tree hash, harness version, task lock hash); objective risk signals; optional `humanBaseline`; reserved optional `review`.
+- Risk signals, not a verdict: diff size vs reference, files touched outside the reference's files, edits to config/lockfiles/tests, deletions, new dependencies, whether the agent ran the tests itself and the last run passed.
+- `--repeats N` (default 1): per-task pass rate k/n; the report says n=1 is anecdotal.
+- `summary.md` and the terminal table, per task and agent: verdict, F2P x/y, P2P a/b, wall, cost, models used, files changed vs reference, flags. Separate counts for pass, fail, invalid and harness_error. Per-agent totals, a list of invalid and harness runs with causes, and a task eligibility table.
+- `pilot show <run>` (last, droppable): plain-text drill-down of the ticket, agent diff vs reference diff, test table, cost and model table, agent action timeline, flags.
+- `PASS` means "passes the team's tests", not "mergeable". No LLM judge in v1.
+
+## Verifying agents before spending credits
+- Level 1 (real CLI, free): every adapter flag appears in the CLI's `--help`; `droid exec --list-tools` with our flags matches the capability spec; CLI versions pinned.
+- Level 2 (stub model, dummy credentials): a local scripted stub model API; the real CLI runs inside the container. The script edits a file, runs tests, tries a web fetch, and writes outside `/work`. Assert: the edit landed, the shell ran, web was refused, events carry the stub's model id, and both agents get identical capability results. Explored in Stage 0; productized as `pilot smoke <agent>` in Stage 2, cached per CLI version + config hash, and a suite run refuses to start without a fresh pass. If a CLI cannot be pointed at a stub, it falls back to Level 1 and the Stage 3 canary, and I say so at the stop.
+- Level 3 (credits): `pilot canary`, one trivial bug on the fixture with a hard budget cap, once per agent version. Stage 3 only, and each run needs your approval first.
+
+## Harness tests (fixture repo + fake agent)
+- Fixture builder: base (bug), fix commit (code + helper + tests), later commit. Includes the 20-tests-plus-new-helper scenario.
+- Fake agent behaviors: fix-correctly, do-nothing-claim-success, edit-tests-to-pass, break-other-test, delete-test-file, syntax-error-in-helper, wrong-helper-name, git-log-cherry-pick, commit-and-rewrite-history, touch-test-config, symlink/traversal patch, bad-patch, crash, hang-after-init, hang-before-init (with and without tunnel), switch-main-model-then-hang, fix-then-hang, truncated-final-line, wrong-main-model, aux-model-with-pinned-main (valid, models recorded), unlabelled-multi-model (invalid), no-usage, curl-github, connect-by-ip, unset-proxy-env, dns-exfil, read-host-path, deny-in-spec, deny-out-of-spec.
+- **Secret redaction scenario `print-api-key`:** the fake agent prints its API key to stdout and stderr, in a tool result, writes it into a repo file (so it lands in the patch), prints its base64 form, and emits it split across two chunks. Asserts: the sentinel key and its encodings appear nowhere under `results/` (recursive scan including binary files); the grade is unchanged; the patch is flagged `patch_redacted`; the backstop does not fire. Also a test that a too-short secret is refused.
+- Results guard: harness refuses to write results when `results/` is not gitignored (temp repo).
+- Expectations table of scenario to outcome and flags. Plus: the workspace has exactly one commit and no fix SHA in any object; grading runs in a different container from the agent; the grader is deterministic across repeats; infrastructure faults produce `harness_error`, never `fail`; malicious result files are handled safely; denied-only runs are graded and flagged; each contamination evidence type produces `invalid`.
+- Validation tests: network-needing tests rejected; dependency-changing fix rejected; behavior-changing fix excluded from P2P via run C; flaky test dropped; exit-code-only config gives `coarse_grading`.
+- Unit tests: config schema, ticket lint, cutoff check, patch path validation, outcome precedence, adapter command snapshots and parsers on fixtures (real captured event streams from Stage 0), report rendering.
+
+## Known limits
+- Exact droid/claude flags and event fields are verified in Stage 0, not assumed. Anything Stage 0 can't verify is listed at that stop.
+- Timeout `partial` model proof has a small unflushed-event gap.
+- Memorization is reduced, not removed. The proxy sees hostnames, not content, so contamination requires observable evidence.
+- No quality review in v1; risk is signals only. Redaction is exact-match plus best-effort patterns, so a secret transformed in an unanticipated way can survive; the backstop only catches registered values and their listed encodings.
+
+## Build stages (stop for your review after each)
+At every stop I report: what I built, a command you can run to verify it, anything I could not verify, and any deviation from this spec. I propose a commit and wait for your say-so.
+
+**Stage 0: spike (real CLIs, stub model, dummy credentials, no paid calls)**
+- First action: add `results/` to `.gitignore`.
+- Check Docker is available; if not, stop and report.
+- Build minimal containers with each CLI installed (the image build downloads the CLIs from the internet, which is the only networked part), an `--internal` network, a throwaway logging proxy, and a stub model API.
+- Answer: can each CLI run headless in the container against the stub (droid via `--settings` custom model; claude via a base URL override)? Which flags give edit and shell without prompts (`--auto high` vs alternatives; claude tool list and permission mode)? Which events and fields report main-loop model, per-model usage and roles, permission denials? Which hosts does each CLI try to reach (from proxy logs)? Do `--help` flags and `droid exec --list-tools` match the adapter plan?
+- Capture real stub-model event streams as parser fixtures. Write findings to `docs/stage0-findings.md`.
+- If a CLI cannot run against a stub, report that and the fallback; do not use real credentials.
+
+**Stage 1: harness core against the fixture repo and fake agent**
+- Scaffold, config schema, ticket lint (original steps 1 to 4: workspace, image build, exec, proxy and preflight; test-set derivation, lock, validation; grader container, outcome function, fake-agent adversarial scenarios).
+- Also in this stage, because they must exist before anything writes evidence: `redact.ts`, `evidence.ts`, the results-ignored guard, and the `print-api-key` test.
+- Verify with `npm test` and `npm run test:docker`.
+
+**Stage 2: adapters, orchestration, reporting, smoke**
+- Original steps 5 and 6: droid and claude adapters built against the Stage 0 fixtures, transcript parsing with model roles, run orchestration, evidence bundle, repeats, `summary.md`, `show`, and the README with the limits above.
+- `pilot smoke` for both agents (real CLI, stub model, dummy credentials).
+
+**Stage 3: one real Hono task (real credentials, per-run approval)**
+- I propose candidate Hono bugs fixed after your pinned model's cutoff (you supply the model and cutoff, and choose the task). I build the image and run `pilot validate` offline.
+- Before each credit-spending run I show you the exact command, the pinned model, the budget cap and the estimate, and wait for your approval of that specific run. Credentials come from your shell environment only, passed by name; I never read `.env`.
+- Optional `pilot canary` on the fixture first, under the same per-run approval.
