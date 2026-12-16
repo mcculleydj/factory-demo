@@ -1,2 +1,4 @@
 .env
 results/
+node_modules/
+dist/
