@@ -74,6 +74,30 @@ describe('cli', () => {
     });
   });
 
+  describe('run --agent', () => {
+    const setup = () => {
+      const dir = tmp();
+      writeFileSync(path.join(dir, 'ticket.md'), 'Fix it.\n');
+      writeFileSync(path.join(dir, 't.json'), JSON.stringify({ id: 't', repo: '.', baseCommit: 'aaaaaaa', fixCommit: 'bbbbbbb', fixMergedAt: '2026-01-01', ticket: 'ticket.md', image: { base: 'node:22' }, tests: { baseFiles: ['t/*.js'], targetFiles: ['t/*.js'], command: 'node {file}', format: 'exit-code' } }));
+      writeFileSync(path.join(dir, 'suite.json'), JSON.stringify({ agents: [{ id: 'd', adapter: 'droid', model: 'm', trainingCutoff: '2025-01-01' }, { id: 'c', adapter: 'claude', model: 'm', trainingCutoff: '2025-01-01' }], tasks: ['t.json'] }));
+      return dir;
+    };
+    it('rejects an unknown agent id and names the ones the suite has', async () => {
+      const h = harness(setup());
+      expect(await main(['run', 'suite.json', '--agent', 'nope'], h.deps)).toBe(1);
+      expect(h.err()).toContain("no agent 'nope'");
+      expect(h.err()).toContain('d, c');
+    });
+    it('needs a value', async () => {
+      expect(await main(['run', 'suite.json', '--agent'], harness(setup()).deps)).toBe(1);
+    });
+    it('is listed in the usage text', async () => {
+      const h = harness(tmp());
+      await main([], h.deps);
+      expect(h.err()).toContain('--agent ID');
+    });
+  });
+
   it('refuses a test-double adapter from the command line', () => {
     expect(() => adapterForAgent({ id: 'f', adapter: 'fake', model: 'm', trainingCutoff: '2025-01-01', args: [] })).toThrow(/test double/);
     expect(adapterForAgent({ id: 'd', adapter: 'droid', model: 'm', trainingCutoff: '2025-01-01', args: [] }).id).toBe('droid');

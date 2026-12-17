@@ -42,6 +42,11 @@ export interface Observation {
   permissionDenials: PermissionDenial[];
   serverToolUse: { webSearch: number; webFetch: number };
   completed: boolean;
+  /**
+   * Set when the CLI itself reported that no model response ever arrived (provider unreachable, rejected credentials)
+   * and no tokens were used. The agent never ran, so this says nothing about the agent.
+   */
+  noModelResponse?: { cause: string };
   claim: string | null;
   truncatedLastLine: boolean;
 }

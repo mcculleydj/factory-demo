@@ -257,6 +257,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
     tunnelToModelApi: tunnel,
     contamination,
     grade: gradeSummary,
+    deniedHosts: proxyEntries.filter((e) => e.verdict === 'denied').map((e) => e.target),
   });
 
   // ---- evidence ----

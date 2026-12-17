@@ -15,6 +15,26 @@ const result = (modelUsage: Record<string, object>, extra: object = {}) =>
   JSON.stringify({ type: 'result', result: 'ok', modelUsage, permission_denials: [], usage: { server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 } }, ...extra });
 const mu = { inputTokens: 10, outputTokens: 5, costUSD: 0.1 };
 
+describe('claude adapter: no model response', () => {
+  const zeroUsage = { input_tokens: 0, output_tokens: 0, server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 } };
+  const failed = (extra: object) => JSON.stringify({ type: 'result', subtype: 'success', is_error: true, usage: zeroUsage, modelUsage: {}, permission_denials: [], ...extra });
+  const parse = (r: string) => new ClaudeAdapter().parseEvents([init('claude-x'), r].join('\n'), '', { code: 1, timedOut: false });
+  it('treats a rejected key with zero tokens as auth_error', () => {
+    expect(parse(failed({ api_error_status: 401, result: 'Invalid API key' })).noModelResponse).toEqual({ cause: 'auth_error' });
+  });
+  it('treats a connection failure with zero tokens as model_provider_unreachable', () => {
+    expect(parse(failed({ result: 'Unable to connect to API (ECONNREFUSED)' })).noModelResponse).toEqual({ cause: 'model_provider_unreachable' });
+  });
+  it('does not when a model turn happened or tokens were used', () => {
+    const o = new ClaudeAdapter().parseEvents([init('claude-x'), turn('claude-x'), failed({ result: 'Unable to connect to API' })].join('\n'), '', { code: 1, timedOut: false });
+    expect(o.noModelResponse).toBeUndefined();
+    expect(parse(failed({ api_error_status: 401, result: 'x', usage: { ...zeroUsage, input_tokens: 5 } })).noModelResponse).toBeUndefined();
+  });
+  it('does not on a normal result', () => {
+    expect(parse(result({ 'claude-x': mu })).noModelResponse).toBeUndefined();
+  });
+});
+
 describe('claude adapter: buildCommand', () => {
   it('sets permission, tool and context flags explicitly and keeps credentials out of argv', () => {
     const c = build({ effort: 'high' });

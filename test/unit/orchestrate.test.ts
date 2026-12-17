@@ -123,6 +123,35 @@ describe('runSuite', () => {
     });
   });
 
+  describe('agentId', () => {
+    it('runs only the chosen agent and lists only it in the index', async () => {
+      const root = tmp();
+      const rec = recorder();
+      const res = await runSuite({ suite: suiteOf([fakeAgent('a1'), fakeAgent('a2')]), tasks: [makeTask(path.join(root, 't'), 't')], agentId: 'a2', repeats: 2, resultsRoot: path.join(root, 'r'), suiteRunId: 'run1', hostEnv: {}, adapterFor, cliVersionFor: async () => '0', runner: rec.runner });
+      expect(rec.calls.map((c) => c.agent)).toEqual(['a2', 'a2']);
+      expect(res.meta.agents.map((a) => a.id)).toEqual(['a2']);
+      expect(readFileSync(path.join(res.suiteDir, 'summary.md'), 'utf8')).not.toContain('a1');
+    });
+    it('rejects an unknown agent before running anything', async () => {
+      const root = tmp();
+      const rec = recorder();
+      await expect(runSuite({ suite: suiteOf([fakeAgent('a1')]), tasks: [makeTask(path.join(root, 't'), 't')], agentId: 'zz', resultsRoot: path.join(root, 'r'), hostEnv: {}, adapterFor, cliVersionFor: async () => '0', runner: rec.runner })).rejects.toThrow(/no agent 'zz'.*a1/);
+      expect(rec.calls).toHaveLength(0);
+    });
+    it('gates on the smoke pass of the chosen agent only', async () => {
+      const root = tmp();
+      const results = path.join(root, 'r');
+      const suite = suiteOf([fakeAgent('d1', 'droid'), fakeAgent('c1', 'claude')]);
+      const t = makeTask(path.join(root, 't'), 't');
+      const rec = recorder();
+      const run = (agentId: string) => runSuite({ suite, tasks: [t], agentId, resultsRoot: results, hostEnv: {}, adapterFor, cliVersionFor: async () => '1', runner: rec.runner });
+      await expect(run('d1')).rejects.toThrow(/d1/);
+      SmokeCache.load(results).record(smokeKey('droid', '1', smokeConfigHash({ adapter: 'droid', model: 'm', effort: undefined, args: [] }, suite.capabilities, 'off')), { passed: true, adapter: 'droid', cliVersion: '1' });
+      expect((await run('d1')).attempted).toBe(1);
+      await expect(run('c1')).rejects.toBeInstanceOf(SmokeRequiredError);
+    });
+  });
+
   describe('smoke pass expiry', () => {
     const real = fakeAgent('d1', 'droid');
     const T0 = Date.parse('2026-03-01T00:00:00Z');

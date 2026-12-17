@@ -58,7 +58,7 @@ export const USAGE = `usage: pilot <command>
   validate <suite.json>               derive and lock test sets for every task; list eligible and ineligible tasks
   build-image <task.json>             build the task image (the only networked step)
   smoke <agent-id> --suite <suite>    check an agent against the stub model (cached per CLI version and config)
-  run <suite.json> [--repeats N] [--out DIR]
+  run <suite.json> [--repeats N] [--agent ID] [--out DIR]
   report <suite-run-dir>              rebuild index.json and summary.md from the stored results
   show <run-dir|last> [--out DIR]     drill down into one attempt
   canary                              not available before Stage 3
@@ -140,15 +140,18 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         return res.passed ? 0 : 1;
       }
       case 'run': {
-        const p = parseArgs(rest, ['repeats', 'out']);
+        const p = parseArgs(rest, ['repeats', 'agent', 'out']);
         const [suitePath] = need(p, 1, '<suite.json>');
         const { suite, tasks } = loadSuiteAndTasks(suitePath!, deps.cwd);
+        const agentId = p.flags.get('agent');
+        if (agentId !== undefined && !suite.agents.some((a) => a.id === agentId)) throw new Error(`no agent '${agentId}' in ${suitePath}; the suite has ${suite.agents.map((a) => a.id).join(', ')}`);
         const repeats = p.flags.has('repeats') ? Number(p.flags.get('repeats')) : undefined;
         const firstTag = tasks.map((t) => readLock(t.lockPath)?.imageTag).find((t): t is string => Boolean(t)) ?? (await computeImageTag(tasks[0]!.config, tasks[0]!.repoPath, tasks[0]!.config.baseCommit));
         const res = await runSuite({
           suite,
           tasks,
           repeats,
+          agentId,
           resultsRoot: path.resolve(deps.cwd, p.flags.get('out') ?? 'results'),
           hostEnv: deps.env,
           adapterFor: deps.adapterFor,
