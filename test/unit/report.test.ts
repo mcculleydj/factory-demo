@@ -30,6 +30,47 @@ describe('summary.md: no model response', () => {
   });
 });
 
+describe('timing, calls and tokens columns', () => {
+  const dir = tmp();
+  writeAttempt(dir, 't1', 'a1', 1, { agentMs: 67_800, gradingMs: 5_000, seen: [{ id: 'm1', role: 'main', inputTokens: 100, outputTokens: 20, calls: 7 }], agentWroteTests: true });
+  writeAttempt(dir, 't1', 'a2', 1, { agentMs: 58_500, gradingMs: 23_400, seen: [{ id: 'm1', role: 'main', inputTokens: null, outputTokens: null }], agentWroteTests: false });
+  writeAttempt(dir, 't1', 'a2', 2, { seen: [{ id: 'm1', role: 'main', inputTokens: 5, outputTokens: 5, calls: 2 }, { id: 'm2', role: 'auxiliary', inputTokens: null, outputTokens: null, calls: null }] });
+  const text = writeReport(dir, meta);
+  const row = (a: string) => text.split('\n').find((l) => l.startsWith(`| t1 | ${a} |`))!.split('|').map((c) => c.trim());
+  const header = text.split('\n').find((l) => l.startsWith('| Task |'))!.split('|').map((c) => c.trim());
+  const col = (a: string, h: string) => row(a)[header.indexOf(h)];
+  it('has separate agent and grading time columns and no combined wall column', () => {
+    expect(header).toContain('Agent (s)');
+    expect(header).toContain('Grading (s)');
+    expect(header).not.toContain('Wall (s)');
+    expect(col('a1', 'Agent (s)')).toBe('67.8');
+    expect(col('a1', 'Grading (s)')).toBe('5');
+    expect(col('a2', 'Agent (s)')).toBe('58.5, 4');
+    expect(col('a2', 'Grading (s)')).toBe('23.4, 1');
+  });
+  it('shows calls and tokens, and unreported (never 0) when an agent gave none', () => {
+    expect(col('a1', 'Calls')).toBe('7');
+    expect(col('a1', 'Tokens (in+out)')).toBe('120');
+    expect(col('a2', 'Calls')).toBe('unreported, >= 2');
+    expect(col('a2', 'Tokens (in+out)')).toBe('unreported, >= 10');
+    expect(col('a1', 'Agent tests')).toBe('yes');
+    expect(col('a2', 'Agent tests')).toBe('no, -');
+  });
+  it('show prints agent and grading time, calls, tokens and the agent tests', () => {
+    const d = writeAttempt(tmp(), 't1', 'a1', 1, { agentMs: 12_000, gradingMs: 3_000, seen: [{ id: 'm1', role: 'main', inputTokens: 1, outputTokens: 2, calls: 4 }], agentWroteTests: true, agentTests: { added: ['test/n.test.js'] } }, { 'ticket.md': 't' });
+    const s = renderShow(d);
+    expect(s).toContain('agent time: 12s');
+    expect(s).toContain('grading time: 3s');
+    expect(s).toContain('model calls: 4');
+    expect(s).toContain('tokens (in+out): 3');
+    expect(s).toContain('wrote tests: yes');
+    expect(s).toContain('new test files: test/n.test.js');
+    const none = renderShow(writeAttempt(tmp(), 't1', 'a1', 1, { seen: [{ id: 'm1', role: 'main' }] }, { 'ticket.md': 't' }));
+    expect(none).toContain('model calls: unreported');
+    expect(none).toContain('tokens (in+out): unreported');
+  });
+});
+
 describe('summary.md', () => {
   const dir = tmp();
   writeAttempt(dir, 't1', 'a1', 1, { outcome: 'pass' });

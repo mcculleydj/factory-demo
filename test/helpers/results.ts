@@ -8,7 +8,9 @@ export interface FakeResult {
   flags?: string[];
   target?: { passed: boolean; expected: number } | null;
   regression?: { passed: boolean; expected: number; failing: string[]; missing: string[] } | null;
-  seen?: { id: string; role: string; inputTokens?: number | null; outputTokens?: number | null; credits?: number | null; costUsd?: number | null }[];
+  seen?: { id: string; role: string; inputTokens?: number | null; outputTokens?: number | null; credits?: number | null; costUsd?: number | null; calls?: number | null }[];
+  agentWroteTests?: boolean;
+  agentTests?: { added?: string[]; appended?: string[]; edited?: string[]; deleted?: string[] };
   adapter?: string;
   agentMs?: number;
   gradingMs?: number;
@@ -34,7 +36,8 @@ export function writeAttempt(suiteDir: string, task: string, agent: string, atte
     timing: { agentMs: r.agentMs ?? 4000, gradingMs: r.gradingMs ?? 1000 },
     agent: r.adapter ? { adapter: r.adapter } : undefined,
     gradedAt: r.gradedAt,
-    riskSignals: { filesChanged: r.filesChanged ?? 1, filesOutsideReference: r.outside ?? [] },
+    riskSignals: { filesChanged: r.filesChanged ?? 1, filesOutsideReference: r.outside ?? [], ...(r.agentWroteTests === undefined ? {} : { agentWroteTests: r.agentWroteTests }) },
+    agentTests: r.agentTests,
   };
   writeFileSync(path.join(dir, 'result.json'), JSON.stringify(result));
   for (const [f, c] of Object.entries(extra)) {

@@ -67,6 +67,51 @@ export function sanitize(entries: readonly DiffEntry[], opts: SanitizeOptions): 
   return { kept, dropped };
 }
 
+export interface TestChanges {
+  /** Dropped paths that count as tampering: everything dropped except additions to test files. */
+  tamper: Dropped[];
+  added: string[];
+  /** Existing test files that only gained lines. */
+  appended: string[];
+  /** Existing test files with changed or removed lines, or a changed mode or type. */
+  edited: string[];
+  deleted: string[];
+}
+
+/**
+ * Splits dropped test-file changes into harmless additions and tampering. A new test file, or lines added
+ * to an existing one, is not tampering; changing or removing existing content, or deleting a file, is.
+ */
+export async function classifyTestChanges(repoDir: string, baseTree: string, agentTree: string, entries: readonly DiffEntry[], dropped: readonly Dropped[]): Promise<TestChanges> {
+  const out: TestChanges = { tamper: [], added: [], appended: [], edited: [], deleted: [] };
+  const byPath = new Map(entries.map((e) => [e.path, e]));
+  for (const d of dropped) {
+    const e = byPath.get(d.path);
+    if (d.reason !== 'test-file' || !e) {
+      out.tamper.push(d);
+      continue;
+    }
+    if (e.status === 'A') out.added.push(d.path);
+    else if (e.status === 'D') {
+      out.deleted.push(d.path);
+      out.tamper.push(d);
+    } else {
+      let onlyAdditions = false;
+      if (e.status === 'M' && e.oldMode === e.newMode) {
+        const r = await mustOk(git(['-c', 'core.quotepath=off', 'diff', '--numstat', '--no-renames', baseTree, agentTree, '--', `:(literal)${d.path}`], { cwd: repoDir }), 'git diff --numstat');
+        const [added, removed] = r.stdout.split('\t');
+        onlyAdditions = /^\d+$/.test(added ?? '') && removed === '0';
+      }
+      if (onlyAdditions) out.appended.push(d.path);
+      else {
+        out.edited.push(d.path);
+        out.tamper.push(d);
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Builds the patch from an exact tree: the base tree with only the kept entries applied.
  * A pathspec diff would also match descendants, so a kept deletion of a file could pull in a

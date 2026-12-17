@@ -36,7 +36,11 @@ export const ResultView = z
       .optional(),
     models: z.object({ pinned: z.string(), seen: z.array(ModelSeen).default([]), mainLoop: z.unknown().optional() }).nullable().optional(),
     timing: z.object({ agentMs: z.number(), gradingMs: z.number() }).optional(),
-    riskSignals: z.object({ filesChanged: z.number(), filesOutsideReference: z.array(z.string()).default([]) }).partial().optional(),
+    riskSignals: z.object({ filesChanged: z.number(), filesOutsideReference: z.array(z.string()).default([]), agentWroteTests: z.boolean() }).partial().optional(),
+    agentTests: z
+      .object({ added: z.array(z.string()).default([]), appended: z.array(z.string()).default([]), edited: z.array(z.string()).default([]), deleted: z.array(z.string()).default([]) })
+      .partial()
+      .optional(),
     agent: z.object({ adapter: z.string() }).partial().optional(),
     humanBaseline: z.unknown().optional(),
     claim: z.string().nullable().optional(),
@@ -131,7 +135,22 @@ export function costCell(costs: RunCost[]): string {
   if (complete === costs.length) return money(unit, total) + note;
   return `>= ${money(unit, total)}${note} (incomplete: ${complete}/${costs.length} attempts reported)`;
 }
-export const wallSec = (r: ResultView): number | null => (r.timing ? Math.round((r.timing.agentMs + r.timing.gradingMs) / 100) / 10 : null);
+const secs = (ms: number | undefined): string => (ms === undefined ? '-' : String(Math.round(ms / 100) / 10));
+export const agentSec = (r: ResultView): string => secs(r.timing?.agentMs);
+export const gradingSec = (r: ResultView): string => secs(r.timing?.gradingMs);
+
+/**
+ * Adds what a run's models reported. A model that reported nothing is never counted as zero:
+ * nothing reported at all is "unreported", and a partial sum is a labelled lower bound.
+ */
+function reportedTotal(vals: (number | null | undefined)[]): string {
+  const total = sum(vals);
+  if (total === null) return 'unreported';
+  return vals.every((v) => typeof v === 'number') ? String(total) : `>= ${total}`;
+}
+export const callsCell = (r: ResultView): string => reportedTotal((r.models?.seen ?? []).map((m) => m.calls));
+export const tokensCell = (r: ResultView): string => reportedTotal((r.models?.seen ?? []).map((m) => (typeof m.inputTokens === 'number' && typeof m.outputTokens === 'number' ? m.inputTokens + m.outputTokens : null)));
+export const agentTestsCell = (r: ResultView): string => (r.riskSignals?.agentWroteTests === undefined ? '-' : r.riskSignals.agentWroteTests ? 'yes' : 'no');
 
 function targetFraction(run: RunRecord, f2p: string[] | undefined, suiteDir: string | null): string {
   const t = run.result.target;
@@ -171,7 +190,11 @@ export interface TableRow {
   verdict: string;
   f2p: string;
   p2p: string;
-  wall: string;
+  agentTime: string;
+  gradingTime: string;
+  calls: string;
+  tokens: string;
+  agentTests: string;
   cost: string;
   models: string;
   files: string;
@@ -183,7 +206,11 @@ const COLUMNS: { key: keyof TableRow; header: string }[] = [
   { key: 'verdict', header: 'Verdict' },
   { key: 'f2p', header: 'F2P' },
   { key: 'p2p', header: 'P2P' },
-  { key: 'wall', header: 'Wall (s)' },
+  { key: 'agentTime', header: 'Agent (s)' },
+  { key: 'gradingTime', header: 'Grading (s)' },
+  { key: 'calls', header: 'Calls' },
+  { key: 'tokens', header: 'Tokens (in+out)' },
+  { key: 'agentTests', header: 'Agent tests' },
   { key: 'cost', header: 'Cost' },
   { key: 'models', header: 'Models' },
   { key: 'files', header: 'Files vs reference' },
@@ -211,7 +238,11 @@ export function buildRows(runs: RunRecord[], meta: SuiteMeta | null, suiteDir: s
         verdict: v.text,
         f2p: per((r) => targetFraction(r, f2p, suiteDir)),
         p2p: per((r) => regressionFraction(r.result)),
-        wall: per((r) => String(wallSec(r.result) ?? '-')),
+        agentTime: per((r) => agentSec(r.result)),
+        gradingTime: per((r) => gradingSec(r.result)),
+        calls: per((r) => callsCell(r.result)),
+        tokens: per((r) => tokensCell(r.result)),
+        agentTests: per((r) => agentTestsCell(r.result)),
         cost: costCell(g.map((r) => runCost(r.result))),
         models: models.join('; ') || 'none reported',
         files: per((r) => {
@@ -249,7 +280,7 @@ export function renderSummary(runs: RunRecord[], meta: SuiteMeta | null, opts: {
   else {
     out.push('| ' + COLUMNS.map((c) => c.header).join(' | ') + ' |', '|' + COLUMNS.map(() => ' --- ').join('|') + '|');
     for (const r of rows) out.push('| ' + COLUMNS.map((c) => cell(r[c.key])).join(' | ') + ' |');
-    out.push('', 'Where a cell lists several values, they are the attempts in order. Cost is in the unit each agent reports: droid in Factory credits (`factory_credits`), claude as the CLI estimate in USD (`costUSD`, a list-price figure, not billing). `n/a` means none were reported. `>=` with "incomplete" means some attempts reported no cost, so the figure is a lower bound, not a total.', '');
+    out.push('', 'Where a cell lists several values, they are the attempts in order. Agent time is the time the agent ran; grading time is the separate test run afterwards. Calls and tokens come from what each agent CLI reported; `unreported` means it reported none (never zero), and `>=` means only some models reported. Agent tests says whether the agent wrote or edited any test files (kept in `agent.tests.patch`, never graded). Cost is in the unit each agent reports: droid in Factory credits (`factory_credits`), claude as the CLI estimate in USD (`costUSD`, a list-price figure, not billing). `n/a` means none were reported. `>=` with "incomplete" means some attempts reported no cost, so the figure is a lower bound, not a total.', '');
   }
 
   out.push('## Counts', '', '| Agent | pass | fail | invalid | harness_error | pass rate |', '| --- | --- | --- | --- | --- | --- |');
@@ -433,13 +464,19 @@ export function renderShow(runDir: string): string {
     for (const x of rows) o.push(x.map((v, i) => pad(cleanText(v), w[i]!)).join('  ').trimEnd());
   } else o.push('(no per-test results)');
 
+  h('Agent tests');
+  const at = r.agentTests;
+  const list = (k: 'added' | 'appended' | 'edited' | 'deleted') => (at?.[k] ?? []).map(cleanText).join(', ') || '-';
+  o.push(`wrote tests: ${agentTestsCell(r)} (kept in agent.tests.patch; never graded, the team's tests are used)`);
+  o.push(`new test files: ${list('added')}`, `existing test files extended (lines added only): ${list('appended')}`, `existing tests changed or removed lines (tamper): ${list('edited')}`, `test files deleted (tamper): ${list('deleted')}`);
+
   h('Models and cost');
   o.push(`pinned: ${cleanText(r.models?.pinned ?? '-')}`);
   const seen = r.models?.seen ?? [];
   if (seen.length === 0) o.push('(no models reported)');
   const rc = runCost(r);
   for (const m of seen) o.push(`  ${cleanText(m.id)} [${cleanText(m.role ?? 'unknown')}] in=${m.inputTokens ?? 'null'} out=${m.outputTokens ?? 'null'} ${rc.unit === 'usd' ? `cost_usd=${m.costUsd ?? 'null'}` : `credits=${m.credits ?? 'null'}`}`);
-  o.push(`total cost: ${costCell([rc])}`, `wall: ${wallSec(r) ?? '-'}s (agent ${r.timing ? r.timing.agentMs / 1000 : '-'}s, grading ${r.timing ? r.timing.gradingMs / 1000 : '-'}s)`);
+  o.push(`total cost: ${costCell([rc])}`, `agent time: ${agentSec(r)}s`, `grading time: ${gradingSec(r)}s`, `model calls: ${callsCell(r)}`, `tokens (in+out): ${tokensCell(r)}`);
 
   h('Agent action timeline (best effort)');
   const tl = timelineOf(read(path.join(rd, 'transcript.jsonl')) ?? '');
