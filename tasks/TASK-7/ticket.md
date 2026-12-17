@@ -29,4 +29,4 @@ Other Context methods that set a header, such as `c.redirect()`, fail the same w
 
 ## Expected behavior
 
-Calling `c.header()` after the response body has been read does not throw, and the header is applied to the response. This also holds after `c.res` has been assigned a new `Response` and that response's body has been read. For the example above, every request responds with `alternative response` and the header `x-something: hey`.
+Calling `c.header()` after the response body has been read does not throw, and the header is applied to the response. For the example above, every request responds with `alternative response` and the header `x-something: hey`.
