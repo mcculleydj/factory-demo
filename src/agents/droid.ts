@@ -21,6 +21,8 @@ export interface DroidSmokeOptions {
   host: string;
   /** Container path of a --settings file that defines the custom stub model. */
   settingsPath: string;
+  /** Container path of the certificate the stub's TLS endpoint presents, trusted for this run only. */
+  caCertPath?: string;
   files?: CommandSpec['files'];
 }
 
@@ -56,7 +58,7 @@ export class DroidAdapter implements AgentAdapter {
     argv.push(...i.extraArgs, '-f', i.promptPath);
     if (i.mode === 'smoke') {
       const s = this.opts.smoke!;
-      return { argv, env: { FACTORY_API_BASE_URL: s.baseUrl }, secretEnv: ['FACTORY_API_KEY'], allowedHosts: [s.host], files: s.files ?? [] };
+      return { argv, env: { FACTORY_API_BASE_URL: s.baseUrl, ...(s.caCertPath ? { NODE_EXTRA_CA_CERTS: s.caCertPath } : {}) }, secretEnv: ['FACTORY_API_KEY'], allowedHosts: [s.host], files: s.files ?? [] };
     }
     return { argv, env: {}, secretEnv: ['FACTORY_API_KEY'], allowedHosts: [DROID_HOST], files: [] };
   }

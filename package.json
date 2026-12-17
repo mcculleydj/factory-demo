@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:docker": "vitest run --config vitest.docker.config.ts",
+    "test:real-cli": "vitest run --config vitest.real-cli.config.ts",
     "pilot": "node dist/cli.js"
   },
   "dependencies": {

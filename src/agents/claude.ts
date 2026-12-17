@@ -18,6 +18,8 @@ export interface ClaudeSmokeOptions {
   baseUrl: string;
   /** Host name the proxy must allow for the stub. */
   host: string;
+  /** Container path of the certificate the stub's TLS endpoint presents, trusted for this run only. */
+  caCertPath?: string;
   files?: CommandSpec['files'];
 }
 
@@ -47,6 +49,7 @@ export class ClaudeAdapter implements AgentAdapter {
       const s = this.opts.smoke;
       if (!s) throw new Error('claude smoke mode needs smoke options (stub base URL)');
       env.ANTHROPIC_BASE_URL = s.baseUrl;
+      if (s.caCertPath) env.NODE_EXTRA_CA_CERTS = s.caCertPath;
       return { argv, env, secretEnv: ['ANTHROPIC_API_KEY'], allowedHosts: [s.host], files: s.files ?? [] };
     }
     return { argv, env, secretEnv: ['ANTHROPIC_API_KEY'], allowedHosts: [CLAUDE_HOST], files: [] };

@@ -2,14 +2,19 @@
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { ClaudeAdapter } from './agents/claude.js';
+import { DroidAdapter } from './agents/droid.js';
 import type { AgentAdapter } from './agents/types.js';
 import { loadSuite, loadTask, type AgentConfig, type LoadedTask } from './config/schema.js';
 import { assertResultsIgnored } from './evidence.js';
-import { buildTaskImage } from './image.js';
+import { docker } from './exec.js';
+import { buildTaskImage, computeImageTag, imageId } from './image.js';
 import { runSuite, SmokeRequiredError } from './orchestrate.js';
 import { collectRuns, findLastRun, loadMeta, renderShow, renderTable, writeReport } from './report.js';
 import { runOnce } from './run.js';
-import { validateTask } from './validate.js';
+import { smokeConfigHash, smokeKey, SmokeCache } from './smoke-cache.js';
+import { renderSmoke, runSmoke } from './smoke.js';
+import { readLock, validateTask } from './validate.js';
 
 export interface CliDeps {
   out: (s: string) => void;
@@ -17,23 +22,36 @@ export interface CliDeps {
   env: NodeJS.ProcessEnv;
   cwd: string;
   adapterFor: (agent: AgentConfig) => AgentAdapter;
-  cliVersionFor: (agent: AgentConfig) => Promise<string>;
+  /** Version of the agent CLI inside the given task image: the one a run would actually use. */
+  cliVersionFor: (agent: AgentConfig, imageTag: string) => Promise<string>;
   runner: typeof runOnce;
+  smoke: typeof runSmoke;
 }
 
-class NotWired extends Error {}
-const notWired = (what: string): never => {
-  throw new NotWired(`${what} is not wired into the CLI yet`);
-};
+export function adapterForAgent(a: AgentConfig): AgentAdapter {
+  if (a.adapter === 'droid') return new DroidAdapter();
+  if (a.adapter === 'claude') return new ClaudeAdapter();
+  throw new Error(`agent ${a.id} uses the '${a.adapter}' adapter, which is a test double and cannot be run from the CLI`);
+}
+
+/** Asks the CLI inside the task image, with no network, so it reports what a run would use and cannot reach anything. */
+export async function cliVersionInImage(a: AgentConfig, imageTag: string): Promise<string> {
+  if (a.adapter !== 'droid' && a.adapter !== 'claude') throw new Error(`agent ${a.id} has no CLI to ask for a version`);
+  const r = await docker(['run', '--rm', '--network', 'none', imageTag, a.adapter, '--version']);
+  const v = r.stdout.trim().split('\n')[0]?.trim();
+  if (r.code !== 0 || !v) throw new Error(`could not read the ${a.adapter} version from image ${imageTag}: ${(r.stderr || r.stdout).trim().slice(0, 300) || 'no output'}. The task image must have the ${a.adapter} CLI installed`);
+  return v;
+}
 
 export const defaultDeps = (): CliDeps => ({
   out: (s) => process.stdout.write(s),
   err: (s) => process.stderr.write(s),
   env: process.env,
   cwd: process.cwd(),
-  adapterFor: (a) => notWired(`adapter '${a.adapter}' (agent ${a.id})`),
-  cliVersionFor: (a) => notWired(`CLI version lookup for '${a.adapter}'`),
+  adapterFor: adapterForAgent,
+  cliVersionFor: cliVersionInImage,
   runner: runOnce,
+  smoke: runSmoke,
 });
 
 export const USAGE = `usage: pilot <command>
@@ -100,14 +118,33 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         return 0;
       }
       case 'smoke': {
-        parseArgs(rest, ['suite']);
-        return notWired('pilot smoke');
+        const p = parseArgs(rest, ['suite', 'out']);
+        const [agentId] = need(p, 1, '<agent-id> --suite <suite.json>');
+        const suitePath = p.flags.get('suite');
+        if (!suitePath) throw new Error('smoke needs --suite <suite.json>');
+        const { suite, tasks } = loadSuiteAndTasks(suitePath, deps.cwd);
+        const agent = suite.agents.find((a) => a.id === agentId);
+        if (!agent) throw new Error(`no agent '${agentId}' in ${suitePath}; the suite has ${suite.agents.map((a) => a.id).join(', ')}`);
+        // The CLI lives in the task image, so the first task's validated image is the one checked.
+        const task = tasks[0]!;
+        const lock = readLock(task.lockPath);
+        if (!lock || lock.taskHash !== task.hash) throw new Error(`task ${task.config.id} has no valid lock; run pilot validate first`);
+        if (!(await imageId(lock.imageTag))) throw new Error(`image ${lock.imageTag} is not built; run pilot build-image first`);
+        const resultsRoot = path.resolve(deps.cwd, p.flags.get('out') ?? 'results');
+        const version = await deps.cliVersionFor(agent, lock.imageTag);
+        const res = await deps.smoke({ agent, capabilities: suite.capabilities, task, lock, imageTag: lock.imageTag, resultsRoot, log: (s) => deps.err(s + '\n') });
+        const key = smokeKey(agent.adapter, version, smokeConfigHash(agent, suite.capabilities, suite.projectContextFiles));
+        SmokeCache.load(resultsRoot).record(key, { passed: res.passed, adapter: agent.adapter, cliVersion: version });
+        deps.out(renderSmoke(agent.id, res));
+        deps.out(res.passed ? `recorded for ${agent.adapter} ${version}; valid for ${suite.smokeMaxAgeDays} day(s)\n` : 'no pass recorded\n');
+        return res.passed ? 0 : 1;
       }
       case 'run': {
         const p = parseArgs(rest, ['repeats', 'out']);
         const [suitePath] = need(p, 1, '<suite.json>');
         const { suite, tasks } = loadSuiteAndTasks(suitePath!, deps.cwd);
         const repeats = p.flags.has('repeats') ? Number(p.flags.get('repeats')) : undefined;
+        const firstTag = tasks.map((t) => readLock(t.lockPath)?.imageTag).find((t): t is string => Boolean(t)) ?? (await computeImageTag(tasks[0]!.config, tasks[0]!.repoPath, tasks[0]!.config.baseCommit));
         const res = await runSuite({
           suite,
           tasks,
@@ -115,7 +152,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           resultsRoot: path.resolve(deps.cwd, p.flags.get('out') ?? 'results'),
           hostEnv: deps.env,
           adapterFor: deps.adapterFor,
-          cliVersionFor: deps.cliVersionFor,
+          cliVersionFor: (a) => deps.cliVersionFor(a, firstTag),
           runner: deps.runner,
           log: (s) => deps.err(s + '\n'),
         });
@@ -153,7 +190,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
       return 3;
     }
     deps.err(`error: ${e instanceof Error ? e.message : String(e)}\n`);
-    return e instanceof NotWired ? 2 : 1;
+    return 1;
   }
 }
 
