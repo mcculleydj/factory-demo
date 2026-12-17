@@ -1,0 +1,22 @@
+{
+  "agents": [
+    {
+      "id": "droid",
+      "adapter": "droid",
+      "model": "claude-sonnet-5",
+      "effort": "high",
+      "trainingCutoff": "2026-01-31"
+    },
+    {
+      "id": "claude",
+      "adapter": "claude",
+      "model": "claude-sonnet-5",
+      "effort": "high",
+      "trainingCutoff": "2026-01-31"
+    }
+  ],
+  "tasks": [
+    "task.json"
+  ],
+  "repeats": 3
+}
