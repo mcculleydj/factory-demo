@@ -16,13 +16,13 @@ node dist/cli.js report <suite-run-dir>              # rebuild index.json and su
 node dist/cli.js show <run-dir|last> [--out DIR]     # drill into one attempt
 ```
 
-Status: `run` and `smoke` need a real adapter. The droid and claude adapters are not wired into the CLI yet, so those commands stop with a "not wired" error for now. `canary` is Stage 3 only.
+`canary` is Stage 3 only. `run` needs credentials in your shell environment and spends credits; `smoke` never does.
 
 ### Results
 
 Results go to `./results/<suite-run>/<task>/<agent>/attempt-<n>/` and contain customer source. They stay local. The harness refuses to write them unless `results/` is git-ignored (also for `--out`).
 
-Each suite run also gets `index.json` and `summary.md`. The summary has a verdict per task and agent (pass rate k/n with `--repeats`), F2P x/y, P2P a/b, wall time, credits, models used, files changed vs the reference fix, flags, counts per agent, the invalid and harness_error runs with causes, and a task eligibility table. `harness_error` runs are excluded from pass rates. A single attempt is anecdotal: use `--repeats`.
+Each suite run also gets `index.json` and `summary.md`. The summary has a verdict per task and agent (pass rate k/n with `--repeats`), F2P x/y, P2P a/b, wall time, cost, models used, files changed vs the reference fix, flags, counts per agent, the invalid and harness_error runs with causes, and a task eligibility table. `harness_error` runs are excluded from pass rates. A single attempt is anecdotal: use `--repeats`.
 
 `PASS` means "passes the team's tests", not "mergeable". There is no LLM judge. Risk signals are signals, not a verdict.
 
@@ -31,6 +31,18 @@ Each suite run also gets `index.json` and `summary.md`. The summary has a verdic
 ### Smoke gate
 
 A suite run refuses to start for a droid or claude agent unless `pilot smoke` passed for the same CLI version and config (adapter, model, effort, extra args, capabilities, `projectContextFiles`). The record lives in `results/smoke-cache.json`. A smoke failure is reported as a smoke failure, never as an agent result.
+
+A pass expires: it counts for 7 days by default, set `smokeMaxAgeDays` in the suite file to change that. An expired pass is refused like a missing one; run `pilot smoke` again.
+
+`pilot smoke <agent-id> --suite <suite.json> [--out DIR]` runs the real CLI inside the first task's validated image (so the image must have the CLI installed; the CLI version is read from that image), against a scripted stub model API on the host, with dummy credentials and an empty host environment. It checks observed behavior: the prompt reached the model, the model was offered exactly the capability tools and no web tool, the edit landed, the shell ran, a request to a host off the allowlist was denied, the events carry the stub's model id, and the main loop is proven. The stub speaks TLS with a throwaway certificate that only the smoke container trusts. Droid is smoke-tested with a custom `custom:stub` model; claude uses the agent's model name.
+
+### Cost
+
+Cost is shown in the unit each agent reports: droid in Factory credits, claude as the CLI's own USD estimate (`costUSD`, a list-price figure, not billing). The two are never added. If any attempt in a group reported no cost, the figure is shown as a lower bound marked "incomplete", never as a total.
+
+### Real-CLI check
+
+`npm run test:real-cli` runs `pilot smoke` for real droid and claude against the stub. It needs images with both CLIs (`spike/Dockerfile.droid`, `spike/Dockerfile.claude`, default tags `pilot-s0-droid:latest` and `pilot-s0-claude:latest`) and is not part of `npm test`. No real credentials are used.
 
 ### Known limits
 

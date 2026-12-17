@@ -18,6 +18,8 @@ export interface ClaudeSmokeOptions {
   baseUrl: string;
   /** Host name the proxy must allow for the stub. */
   host: string;
+  /** Container path of the certificate the stub's TLS endpoint presents, trusted for this run only. */
+  caCertPath?: string;
   files?: CommandSpec['files'];
 }
 
@@ -47,6 +49,7 @@ export class ClaudeAdapter implements AgentAdapter {
       const s = this.opts.smoke;
       if (!s) throw new Error('claude smoke mode needs smoke options (stub base URL)');
       env.ANTHROPIC_BASE_URL = s.baseUrl;
+      if (s.caCertPath) env.NODE_EXTRA_CA_CERTS = s.caCertPath;
       return { argv, env, secretEnv: ['ANTHROPIC_API_KEY'], allowedHosts: [s.host], files: s.files ?? [] };
     }
     return { argv, env, secretEnv: ['ANTHROPIC_API_KEY'], allowedHosts: [CLAUDE_HOST], files: [] };
@@ -102,10 +105,10 @@ export class ClaudeAdapter implements AgentAdapter {
     // proveMainLoop trusts the labelled turns. If the final usage never mentions a model that ran a main turn, the two records contradict each other.
     if (proof === 'complete' && usageIds && !proven.models.every((m) => usageIds.includes(m))) proof = 'ambiguous';
     const models: ModelUsage[] = attributeUsage(
-      Object.entries(modelUsage ?? {}).map(([id, u]) => ({ id, inputTokens: num(u.inputTokens), outputTokens: num(u.outputTokens) })),
+      Object.entries(modelUsage ?? {}).map(([id, u]) => ({ id, inputTokens: num(u.inputTokens), outputTokens: num(u.outputTokens), costUsd: num(u.costUSD) })),
       proven.models,
     );
-    if (models.length === 0 && initModel) models.push({ id: initModel, role: 'unknown', inputTokens: null, outputTokens: null, credits: null, calls: null });
+    if (models.length === 0 && initModel) models.push({ id: initModel, role: 'unknown', inputTokens: null, outputTokens: null, credits: null, costUsd: null, calls: null });
 
     const denials: PermissionDenial[] = [];
     for (const d of result && Array.isArray(result.permission_denials) ? result.permission_denials : []) {

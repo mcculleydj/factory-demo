@@ -59,11 +59,11 @@ export function proveMainLoop(i: ProofInput): MainLoopProof {
 }
 
 export function attributeUsage(
-  usage: { id: string; role?: string; inputTokens?: number | null; outputTokens?: number | null; credits?: number | null; calls?: number | null }[],
+  usage: { id: string; role?: string; inputTokens?: number | null; outputTokens?: number | null; credits?: number | null; costUsd?: number | null; calls?: number | null }[],
   mainModels: string[],
 ): ModelUsage[] {
   return usage.map((u) => {
     const role: ModelRole = u.role === 'auxiliary' ? 'auxiliary' : u.role === 'main' || mainModels.includes(u.id) ? 'main' : 'unknown';
-    return { id: u.id, role, inputTokens: u.inputTokens ?? null, outputTokens: u.outputTokens ?? null, credits: u.credits ?? null, calls: u.calls ?? null };
+    return { id: u.id, role, inputTokens: u.inputTokens ?? null, outputTokens: u.outputTokens ?? null, credits: u.credits ?? null, ...(u.costUsd !== undefined ? { costUsd: u.costUsd } : {}), calls: u.calls ?? null };
   });
 }

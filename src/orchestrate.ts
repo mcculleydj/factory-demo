@@ -6,12 +6,12 @@ import { assertResultsIgnored, EvidenceWriter } from './evidence.js';
 import { SecretRegistry } from './redact.js';
 import { writeReport, type SuiteMeta, type TaskMeta } from './report.js';
 import { runOnce, type RunRequest } from './run.js';
-import { smokeConfigHash, smokeKey, SmokeCache } from './smoke-cache.js';
+import { DAY_MS, smokeConfigHash, smokeKey, SmokeCache } from './smoke-cache.js';
 import { readLock } from './validate.js';
 
 export class SmokeRequiredError extends Error {
-  constructor(readonly missing: string[]) {
-    super(`refusing to start: no fresh smoke pass for ${missing.join(', ')}. Run \`pilot smoke <agent>\` first.`);
+  constructor(readonly missing: string[], maxAgeDays = 7) {
+    super(`refusing to start: no fresh smoke pass for ${missing.join(', ')} (a pass expires after ${maxAgeDays} day(s)). Run \`pilot smoke <agent>\` first.`);
   }
 }
 
@@ -23,6 +23,8 @@ export interface SuiteRunInput {
   adapterFor: (agent: AgentConfig) => AgentAdapter;
   cliVersionFor: (agent: AgentConfig) => Promise<string>;
   runner?: typeof runOnce;
+  /** Injected in tests to age smoke passes. */
+  now?: () => number;
   repeats?: number;
   suiteRunId?: string;
   log?: (s: string) => void;
@@ -51,14 +53,14 @@ export async function runSuite(i: SuiteRunInput): Promise<SuiteRunResult> {
   const adapters = new Map(i.suite.agents.map((a) => [a.id, i.adapterFor(a)]));
 
   // The fake agent has no CLI to smoke-test. Every real adapter needs a pass for this CLI version and config.
-  const cache = SmokeCache.load(i.resultsRoot);
+  const cache = SmokeCache.load(i.resultsRoot, { maxAgeMs: i.suite.smokeMaxAgeDays * DAY_MS, now: i.now });
   const stale: string[] = [];
   for (const a of i.suite.agents) {
     if (a.adapter === 'fake') continue;
     const key = smokeKey(a.adapter, await i.cliVersionFor(a), smokeConfigHash(a, i.suite.capabilities, i.suite.projectContextFiles));
     if (!cache.isFresh(key)) stale.push(a.id);
   }
-  if (stale.length > 0) throw new SmokeRequiredError(stale);
+  if (stale.length > 0) throw new SmokeRequiredError(stale, i.suite.smokeMaxAgeDays);
 
   await assertResultsIgnored(i.resultsRoot);
   const suiteRunId = i.suiteRunId ?? newSuiteRunId();

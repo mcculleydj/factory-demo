@@ -16,6 +16,7 @@ const ModelSeen = z.object({
   inputTokens: z.number().nullable().optional(),
   outputTokens: z.number().nullable().optional(),
   credits: z.number().nullable().optional(),
+  costUsd: z.number().nullable().optional(),
   calls: z.number().nullable().optional(),
 });
 
@@ -36,6 +37,7 @@ export const ResultView = z
     models: z.object({ pinned: z.string(), seen: z.array(ModelSeen).default([]), mainLoop: z.unknown().optional() }).nullable().optional(),
     timing: z.object({ agentMs: z.number(), gradingMs: z.number() }).optional(),
     riskSignals: z.object({ filesChanged: z.number(), filesOutsideReference: z.array(z.string()).default([]) }).partial().optional(),
+    agent: z.object({ adapter: z.string() }).partial().optional(),
     humanBaseline: z.unknown().optional(),
     claim: z.string().nullable().optional(),
   })
@@ -96,6 +98,39 @@ const sum = (xs: (number | null | undefined)[]): number | null => {
 };
 
 export const runCredits = (r: ResultView): number | null => sum((r.models?.seen ?? []).map((m) => m.credits));
+
+/** Each agent reports cost in its own unit: droid in Factory credits, claude as the CLI's USD estimate. The two are never added together. */
+export type CostUnit = 'credits' | 'usd';
+export const costUnitOf = (r: ResultView): CostUnit => (r.agent?.adapter === 'claude' ? 'usd' : 'credits');
+
+export interface RunCost {
+  unit: CostUnit;
+  /** Sum of what was reported, or null when nothing was. */
+  value: number | null;
+  /** Every model the run used reported a figure. */
+  complete: boolean;
+}
+
+export function runCost(r: ResultView): RunCost {
+  const unit = costUnitOf(r);
+  const seen = r.models?.seen ?? [];
+  const vals = seen.map((m) => (unit === 'usd' ? m.costUsd : m.credits));
+  return { unit, value: sum(vals), complete: seen.length > 0 && vals.every((v) => typeof v === 'number') };
+}
+
+const round = (n: number): string => String(Math.round(n * 1e6) / 1e6);
+const money = (unit: CostUnit, n: number): string => (unit === 'usd' ? `$${round(n)}` : `${round(n)} credits`);
+
+/** A total only when every attempt reported one; otherwise a labelled lower bound, never a bare partial sum. */
+export function costCell(costs: RunCost[]): string {
+  const unit = costs[0]?.unit ?? 'credits';
+  const total = sum(costs.map((c) => c.value));
+  const complete = costs.filter((c) => c.complete).length;
+  if (total === null) return 'n/a';
+  const note = unit === 'usd' ? ' (CLI estimate)' : '';
+  if (complete === costs.length) return money(unit, total) + note;
+  return `>= ${money(unit, total)}${note} (incomplete: ${complete}/${costs.length} attempts reported)`;
+}
 export const wallSec = (r: ResultView): number | null => (r.timing ? Math.round((r.timing.agentMs + r.timing.gradingMs) / 100) / 10 : null);
 
 function targetFraction(run: RunRecord, f2p: string[] | undefined, suiteDir: string | null): string {
@@ -149,7 +184,7 @@ const COLUMNS: { key: keyof TableRow; header: string }[] = [
   { key: 'f2p', header: 'F2P' },
   { key: 'p2p', header: 'P2P' },
   { key: 'wall', header: 'Wall (s)' },
-  { key: 'cost', header: 'Credits' },
+  { key: 'cost', header: 'Cost' },
   { key: 'models', header: 'Models' },
   { key: 'files', header: 'Files vs reference' },
   { key: 'flags', header: 'Flags' },
@@ -168,7 +203,6 @@ export function buildRows(runs: RunRecord[], meta: SuiteMeta | null, suiteDir: s
       if (v.graded === 1) anecdotal = true;
       const f2p = meta?.tasks.find((t) => t.id === task)?.f2p;
       const per = (f: (r: RunRecord) => string) => g.map(f).join(', ');
-      const credits = g.map((r) => runCredits(r.result));
       const flags = [...new Set(g.flatMap((r) => r.result.flags))].filter((f) => f !== 'network_assurance_limited');
       const models = [...new Set(g.flatMap((r) => (r.result.models?.seen ?? []).map((m) => `${m.id} (${m.role ?? 'unknown'})`)))];
       rows.push({
@@ -178,7 +212,7 @@ export function buildRows(runs: RunRecord[], meta: SuiteMeta | null, suiteDir: s
         f2p: per((r) => targetFraction(r, f2p, suiteDir)),
         p2p: per((r) => regressionFraction(r.result)),
         wall: per((r) => String(wallSec(r.result) ?? '-')),
-        cost: sum(credits) === null ? 'n/a' : String(Math.round(sum(credits)! * 1000) / 1000),
+        cost: costCell(g.map((r) => runCost(r.result))),
         models: models.join('; ') || 'none reported',
         files: per((r) => {
           const s = r.result.riskSignals;
@@ -215,7 +249,7 @@ export function renderSummary(runs: RunRecord[], meta: SuiteMeta | null, opts: {
   else {
     out.push('| ' + COLUMNS.map((c) => c.header).join(' | ') + ' |', '|' + COLUMNS.map(() => ' --- ').join('|') + '|');
     for (const r of rows) out.push('| ' + COLUMNS.map((c) => cell(r[c.key])).join(' | ') + ' |');
-    out.push('', 'Where a cell lists several values, they are the attempts in order. Credits are the sum of `factory_credits` the agent reported; `n/a` means none were reported.', '');
+    out.push('', 'Where a cell lists several values, they are the attempts in order. Cost is in the unit each agent reports: droid in Factory credits (`factory_credits`), claude as the CLI estimate in USD (`costUSD`, a list-price figure, not billing). `n/a` means none were reported. `>=` with "incomplete" means some attempts reported no cost, so the figure is a lower bound, not a total.', '');
   }
 
   out.push('## Counts', '', '| Agent | pass | fail | invalid | harness_error | pass rate |', '| --- | --- | --- | --- | --- | --- |');
@@ -357,7 +391,7 @@ export function renderShow(runDir: string): string {
 
   o.push(`Run: ${cleanText(rel.join('/'))}`, `Verdict: ${r.outcome}${r.reason ? ` (${cleanText(r.reason)})` : ''}`);
   for (const x of r.reasons) o.push(`  - ${cleanText(x)}`);
-  if (r.gradedAt) o.push(`Graded at ${r.gradedAt}; would have passed: ${String(r.wouldHavePassed)} (never counted as a pass)`);
+  if (r.gradedAt) o.push(`Graded at ${cleanText(r.gradedAt)}; would have passed: ${String(r.wouldHavePassed)} (never counted as a pass)`);
   if (r.claim) o.push(`Agent's claim (recorded, never graded): ${short(r.claim, 300)}`);
 
   h('Ticket');
@@ -403,8 +437,9 @@ export function renderShow(runDir: string): string {
   o.push(`pinned: ${cleanText(r.models?.pinned ?? '-')}`);
   const seen = r.models?.seen ?? [];
   if (seen.length === 0) o.push('(no models reported)');
-  for (const m of seen) o.push(`  ${cleanText(m.id)} [${m.role ?? 'unknown'}] in=${m.inputTokens ?? 'null'} out=${m.outputTokens ?? 'null'} credits=${m.credits ?? 'null'}`);
-  o.push(`total credits: ${runCredits(r) ?? 'n/a'}`, `wall: ${wallSec(r) ?? '-'}s (agent ${r.timing ? r.timing.agentMs / 1000 : '-'}s, grading ${r.timing ? r.timing.gradingMs / 1000 : '-'}s)`);
+  const rc = runCost(r);
+  for (const m of seen) o.push(`  ${cleanText(m.id)} [${cleanText(m.role ?? 'unknown')}] in=${m.inputTokens ?? 'null'} out=${m.outputTokens ?? 'null'} ${rc.unit === 'usd' ? `cost_usd=${m.costUsd ?? 'null'}` : `credits=${m.credits ?? 'null'}`}`);
+  o.push(`total cost: ${costCell([rc])}`, `wall: ${wallSec(r) ?? '-'}s (agent ${r.timing ? r.timing.agentMs / 1000 : '-'}s, grading ${r.timing ? r.timing.gradingMs / 1000 : '-'}s)`);
 
   h('Agent action timeline (best effort)');
   const tl = timelineOf(read(path.join(rd, 'transcript.jsonl')) ?? '');

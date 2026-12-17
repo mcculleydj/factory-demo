@@ -48,7 +48,7 @@ describe('summary.md', () => {
     expect(text).toMatch(/\| t1 \| a2 \| invalid \(contaminated\) .* tamper \|/);
   });
   it('shows cost as the sum of reported credits and n/a when none', () => {
-    expect(text).toMatch(/\| t1 \| a1 \|.*\| 4\.5 \|/);
+    expect(text).toMatch(/\| t1 \| a1 \|.*\| 4\.5 credits \|/);
     const d = tmp();
     writeAttempt(d, 't1', 'a1', 1, { seen: [{ id: 'm1', role: 'main', credits: null }] });
     expect(renderSummary(collectRuns(d).runs, null)).toContain('| n/a |');
@@ -121,6 +121,57 @@ describe('show', () => {
   });
   it('timelineOf ignores garbage', () => {
     expect(timelineOf('nonsense\n[]\n42\n')).toEqual([]);
+  });
+});
+
+describe('cost reporting', () => {
+  const row = (runs: ReturnType<typeof collectRuns>['runs']) => renderTable(runs, null).split('\n')[2]!;
+  it('carries claude cost as a labelled USD estimate, never as credits', () => {
+    const d = tmp();
+    writeAttempt(d, 't1', 'c1', 1, { adapter: 'claude', seen: [{ id: 'm', role: 'main', costUsd: 0.25 }, { id: 'aux', role: 'auxiliary', costUsd: 0.05 }] });
+    const line = row(collectRuns(d).runs);
+    expect(line).toContain('$0.3 (CLI estimate)');
+    expect(line).not.toContain('credits');
+  });
+  it('reports droid in credits', () => {
+    const d = tmp();
+    writeAttempt(d, 't1', 'd1', 1, { adapter: 'droid', seen: [{ id: 'm', role: 'main', credits: 2 }] });
+    expect(row(collectRuns(d).runs)).toContain('2 credits');
+  });
+  it('marks a sum incomplete when any attempt did not report, and never shows it as a total', () => {
+    for (const [adapter, field, shown] of [['claude', 'costUsd', '>= $1 (CLI estimate) (incomplete: 2/3 attempts reported)'], ['droid', 'credits', '>= 1 credits (incomplete: 2/3 attempts reported)']] as const) {
+      const d = tmp();
+      writeAttempt(d, 't1', 'a', 1, { adapter, seen: [{ id: 'm', role: 'main', [field]: 0.5 }] });
+      writeAttempt(d, 't1', 'a', 2, { adapter, seen: [{ id: 'm', role: 'main', [field]: null }] });
+      writeAttempt(d, 't1', 'a', 3, { adapter, seen: [{ id: 'm', role: 'main', [field]: 0.5 }] });
+      const runs = collectRuns(d).runs;
+      expect(row(runs)).toContain(shown);
+      expect(renderSummary(runs, null)).toContain(shown);
+    }
+  });
+  it('treats a run where only some models reported as incomplete, and all-missing as n/a', () => {
+    const d = tmp();
+    writeAttempt(d, 't1', 'a', 1, { adapter: 'claude', seen: [{ id: 'm', role: 'main', costUsd: 1 }, { id: 'x', role: 'auxiliary', costUsd: null }] });
+    expect(row(collectRuns(d).runs)).toContain('>= $1 (CLI estimate) (incomplete: 0/1 attempts reported)');
+    const e = tmp();
+    writeAttempt(e, 't1', 'a', 1, { adapter: 'claude', seen: [{ id: 'm', role: 'main', costUsd: null }] });
+    expect(row(collectRuns(e).runs)).toContain('n/a');
+  });
+  it('show prints the cost in the agent unit', () => {
+    const d = tmp();
+    const run = writeAttempt(d, 't1', 'c1', 1, { adapter: 'claude', seen: [{ id: 'm', role: 'main', costUsd: 0.25 }] });
+    expect(renderShow(run)).toContain('total cost: $0.25 (CLI estimate)');
+  });
+});
+
+describe('show strips control characters from every agent-derived field', () => {
+  it('gradedAt and the model role', () => {
+    const d = tmp();
+    const run = writeAttempt(d, 't1', 'a1', 1, { gradedAt: '2026-01-01\u001b[31mT', seen: [{ id: 'm', role: 'ma\u001b]0;pwn\u0007in' }] });
+    const text = renderShow(run);
+    expect(text).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    expect(text).toContain('Graded at 2026-01-01?[31mT');
+    expect(text).toContain('[ma?]0;pwn?in]');
   });
 });
 
