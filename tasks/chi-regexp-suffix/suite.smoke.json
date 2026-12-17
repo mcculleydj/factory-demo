@@ -1,0 +1,20 @@
+{
+  "agents": [
+    {
+      "id": "droid-smoke",
+      "adapter": "droid",
+      "model": "custom:stub",
+      "trainingCutoff": "2025-01-01"
+    },
+    {
+      "id": "claude-smoke",
+      "adapter": "claude",
+      "model": "claude-sonnet-4-5",
+      "trainingCutoff": "2025-01-01"
+    }
+  ],
+  "tasks": [
+    "task.json"
+  ],
+  "repeats": 1
+}

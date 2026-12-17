@@ -48,6 +48,13 @@ export async function prepareWorkspace(repo: string, baseCommit: string, ignore:
   mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });
   appendFileSync(path.join(dir, '.git', 'info', 'exclude'), ignore.join('\n') + '\n');
   await mustOk(git(['add', '-A', '-f'], { cwd: dir }), 'git add');
+  // checkout-index leaves a submodule as an empty directory, which `git add` skips; record the gitlink so the tree matches the base commit.
+  const tree = await mustOk(git(['ls-tree', '-r', '-z', commit], { cwd: repo }), 'git ls-tree');
+  for (const entry of tree.stdout.split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t');
+    const [mode, , sha] = entry.slice(0, tab).split(' ');
+    if (mode === '160000') await mustOk(git(['update-index', '--add', '--cacheinfo', `160000,${sha},${entry.slice(tab + 1)}`], { cwd: dir }), 'git update-index');
+  }
   const env = { GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE };
   await mustOk(git([...PILOT_IDENT, 'commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'base'], { cwd: dir, env }), 'git commit');
   const baseTree = await treeOf(dir, 'HEAD');

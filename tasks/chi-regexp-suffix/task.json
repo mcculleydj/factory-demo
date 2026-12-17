@@ -1,0 +1,31 @@
+{
+  "id": "chi-regexp-suffix",
+  "repo": "/Users/daren/dev/chi-task-repo",
+  "baseCommit": "843cbef288a6b5a0c38e68591e67e0376e2a85bd",
+  "fixCommit": "96afd85283141620483d79cde88468226a4c0c6b",
+  "fixMergedAt": "2026-12-06T22:53:37Z",
+  "ticket": "ticket.md",
+  "image": {
+    "base": "pilot-chi-base:1",
+    "setup": "go mod download && go test -count=1 -run '^$' ./... ",
+    "user": "node",
+    "ignore": [],
+    "dependencyFiles": [
+      "go.sum",
+      "go.mod"
+    ]
+  },
+  "tests": {
+    "baseFiles": [
+      "mux_test.go"
+    ],
+    "targetFiles": [
+      "mux_test.go"
+    ],
+    "command": "gotestsum --junitfile {result} --format standard-quiet -- -count=1 .",
+    "format": "junit",
+    "timeoutSec": 300
+  },
+  "protectedPaths": [],
+  "timeoutSec": 1800
+}

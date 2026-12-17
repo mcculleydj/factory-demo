@@ -1,0 +1,36 @@
+{
+  "id": "tomlkit-out-of-order-table",
+  "repo": "/Users/daren/dev/tomlkit-task-repo",
+  "baseCommit": "543fcef39c6aceb4f5ebca15ec0def00d5568386",
+  "fixCommit": "f91f20ca955cb526b154cc58fb937c4be68a2bc1",
+  "fixMergedAt": "2026-11-24T06:59:36Z",
+  "ticket": "ticket.md",
+  "image": {
+    "base": "pilot-tomlkit-base:1",
+    "setup": "pip install 'pytest~=7.2' 'PyYAML~=6.0'",
+    "user": "node",
+    "ignore": [
+      "__pycache__/",
+      "*.pyc",
+      ".pytest_cache/"
+    ],
+    "dependencyFiles": [
+      "poetry.lock",
+      "uv.lock",
+      "pyproject.toml"
+    ]
+  },
+  "tests": {
+    "baseFiles": [
+      "tests/test_toml_document.py"
+    ],
+    "targetFiles": [
+      "tests/test_toml_document.py"
+    ],
+    "command": "python -m pytest {file} -p no:cacheprovider --junitxml={result}",
+    "format": "junit",
+    "timeoutSec": 300
+  },
+  "protectedPaths": [],
+  "timeoutSec": 1800
+}

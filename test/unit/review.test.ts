@@ -132,6 +132,16 @@ describe('review: workspace is the exact tree', () => {
     expect(readFileSync(path.join(ws.dir, 'secret.txt'), 'utf8')).toBe('kept\n');
     expect(readFileSync(path.join(ws.dir, 'version.txt'), 'utf8')).toBe('$Format:%H$\n');
   });
+  it('a submodule gitlink stays in the workspace tree and the workspace is clean', async () => {
+    const base = await repoWith({ 'src/a.js': '1\n' });
+    const sha = '08ed8697864548b3cdb4b8decbf496bef47e1c82';
+    await git(['update-index', '--add', '--cacheinfo', `160000,${sha},tests/sub`], { cwd: base.dir });
+    await git([...ID, 'commit', '-q', '-m', 'sub'], { cwd: base.dir });
+    const tree = (await git(['rev-parse', 'HEAD^{tree}'], { cwd: base.dir })).stdout.trim();
+    const ws = await prepareWorkspace(base.dir, 'HEAD', []);
+    expect(ws.baseTree).toBe(tree);
+    expect((await git(['status', '--porcelain'], { cwd: ws.dir })).stdout.trim()).toBe('');
+  });
   it('a tracked file that an ignore rule matches stays in the workspace tree', async () => {
     const base = await repoWith({ 'node_modules/v/x.js': '1\n', 'src/a.js': '2\n' });
     const ws = await prepareWorkspace(base.dir, 'HEAD', ['node_modules/']);
