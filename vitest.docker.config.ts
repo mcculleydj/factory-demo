@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     include: ['test/**/*.docker.test.ts'],
     fileParallelism: false,
+    globalSetup: ['test/helpers/guard-global.ts'],
+    setupFiles: ['test/helpers/guard-setup.ts'],
     testTimeout: 300_000,
     hookTimeout: 600_000,
   },

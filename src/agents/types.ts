@@ -1,3 +1,5 @@
+import type { ExitInfo } from './proof.js';
+
 export type ModelRole = 'main' | 'auxiliary' | 'unknown';
 
 export interface ModelUsage {
@@ -66,5 +68,6 @@ export interface CommandSpec {
 export interface AgentAdapter {
   readonly id: string;
   buildCommand(input: { model: string; effort?: string; capabilities: Capabilities; promptPath: string; extraArgs: string[]; mode: 'real' | 'smoke' }): CommandSpec;
-  parseEvents(stdout: string, stderr: string): Observation;
+  /** `exit` is optional so existing callers keep working; a killed run then cannot be reported as fully proven. */
+  parseEvents(stdout: string, stderr: string, exit?: ExitInfo): Observation;
 }
