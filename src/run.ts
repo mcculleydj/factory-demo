@@ -240,7 +240,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
     for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });
   }
 
-  const observation = stdout || stderr || agentExit !== null ? req.adapter.parseEvents(stdout, stderr) : null;
+  const observation = stdout || stderr || agentExit !== null ? req.adapter.parseEvents(stdout, stderr, { code: agentExit, timedOut }) : null;
   const allowed = spec?.allowedHosts ?? [];
   const contamination: ContaminationEvidence[] = harnessFailure
     ? []
