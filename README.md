@@ -22,9 +22,11 @@ node dist/cli.js show <run-dir|last> [--out DIR]     # drill into one attempt
 
 Results go to `./results/<suite-run>/<task>/<agent>/attempt-<n>/` and contain customer source. They stay local. The harness refuses to write them unless `results/` is git-ignored (also for `--out`).
 
-Each suite run also gets `index.json` and `summary.md`. The summary has a verdict per task and agent (pass rate k/n with `--repeats`), F2P x/y, P2P a/b, wall time, cost, models used, files changed vs the reference fix, flags, counts per agent, the invalid and harness_error runs with causes, and a task eligibility table. `harness_error` runs are excluded from pass rates. A run where the agent never got a model response (provider unreachable, rejected credentials, zero tokens) is a `harness_error` (`no_model_response`) with the cause and any denied host, never a fail or invalid.
+Each suite run also gets `index.json` and `summary.md`. The summary has a verdict per task and agent (pass rate k/n with `--repeats`), F2P x/y, P2P a/b, agent time and grading time (separate columns), model calls and tokens (`unreported` when the agent reports none), whether the agent wrote tests, cost, models used, files changed vs the reference fix, flags, counts per agent, the invalid and harness_error runs with causes, and a task eligibility table. `harness_error` runs are excluded from pass rates. A run where the agent never got a model response (provider unreachable, rejected credentials, zero tokens) is a `harness_error` (`no_model_response`) with the cause and any denied host, never a fail or invalid.
 
-`--agent ID` runs only that agent. Its smoke pass is still required, other agents' are not, and the summary and index list only that agent. A single attempt is anecdotal: use `--repeats`.
+`--agent ID` runs only that agent. Its smoke pass is still required, other agents' are not, and the summary and index list only that agent. A single attempt is anecdotal: use `--repeats`. With several agents and repeats, attempts alternate between agents (A1, B1, A2, B2, ...).
+
+Tests the agent adds are not tampering: they are kept in `agent.tests.patch` and never graded. `tamper` is flagged only for deleting a test file or changing or removing existing test lines.
 
 `PASS` means "passes the team's tests", not "mergeable". There is no LLM judge. Risk signals are signals, not a verdict.
 

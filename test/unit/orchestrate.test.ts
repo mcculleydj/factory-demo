@@ -61,7 +61,7 @@ describe('runSuite', () => {
     const res = await runSuite({ suite: suiteOf([fakeAgent('a1'), fakeAgent('a2')]), tasks: [t1, t2], repeats: 3, resultsRoot: path.join(root, 'results'), suiteRunId: 'run1', hostEnv: {}, adapterFor, cliVersionFor: async () => '0', runner: rec.runner });
     expect(res.attempted).toBe(12);
     expect(rec.calls.map((c) => `${c.task}/${c.agent}/${c.attempt}`)).toEqual(
-      ['t1', 't2'].flatMap((t) => ['a1', 'a2'].flatMap((a) => [1, 2, 3].map((n) => `${t}/${a}/${n}`))),
+      ['t1', 't2'].flatMap((t) => [1, 2, 3].flatMap((n) => ['a1', 'a2'].map((a) => `${t}/${a}/${n}`))),
     );
     expect(new Set(rec.calls.map((c) => c.mode))).toEqual(new Set(['real']));
     expect(rec.calls[0]!.image).toBe('img:1');

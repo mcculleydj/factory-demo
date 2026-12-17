@@ -13,7 +13,7 @@ import { grade, type GradeResult } from './grade.js';
 import { homeOf, imageEnvNames } from './image.js';
 import { startInfra, preflight, PROXY_ADDR, type Infra, type PreflightCheck } from './net.js';
 import { classify, computeFlags, type Classification, type GradeSummary, type HarnessStage } from './outcome.js';
-import { buildPatch, diffEntries, sanitize, type Dropped } from './patch.js';
+import { buildPatch, classifyTestChanges, diffEntries, sanitize, type Dropped, type TestChanges } from './patch.js';
 import { SecretRegistry } from './redact.js';
 import { stageFixTests } from './validate.js';
 import { sha256 } from './util.js';
@@ -134,6 +134,8 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
   let patchText = '';
   let referencePatch = '';
   let dropped: Dropped[] = [];
+  let testChanges: TestChanges = { tamper: [], added: [], appended: [], edited: [], deleted: [] };
+  let agentTestsPatch = '';
   let changedPaths: string[] = [];
   let deletedPaths: string[] = [];
   let noChanges = false;
@@ -213,6 +215,11 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
       noChanges = entries.length === 0;
       const san = sanitize(entries, { testGlobs: [...cfg.tests.baseFiles, ...cfg.tests.targetFiles], protectedGlobs: cfg.protectedPaths });
       dropped = san.dropped;
+      testChanges = await classifyTestChanges(tree.gitRoot, req.lock.baseTree, tree.tree, entries, dropped);
+      // Evidence only: the grader never sees this patch.
+      const testPaths = dropped.filter((d) => d.reason === 'test-file').map((d) => d.path);
+      agentTestsPatch = await buildPatch(tree.gitRoot, req.lock.baseTree, entries, testPaths);
+      if (Buffer.byteLength(agentTestsPatch) > cfg.maxPatchBytes) agentTestsPatch = '';
       patchText = await buildPatch(tree.gitRoot, req.lock.baseTree, entries, san.kept);
       referencePatch = (await mustOk(git(['diff', '--binary', '--no-renames', req.lock.baseCommit, req.lock.fixCommit], { cwd: t.repoPath }), 'reference diff')).stdout;
 
@@ -267,6 +274,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
     patchRedacted = writer.writeText('agent.patch', patchText);
     if (patchRedacted) secretInOutput = true;
   }
+  if (agentTestsPatch) writer.writeText('agent.tests.patch', agentTestsPatch);
   writer.writeText('proxy.log', proxyLogText(proxyEntries));
   if (gradeResult) {
     writer.writeJson('tests/regression.json', { ...gradeResult.regression, logs: undefined });
@@ -281,7 +289,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
   const buildResult = (backstopHit: boolean): Record<string, unknown> => {
     const flags = computeFlags({
       proxyDenied: denied.map((d) => ({ target: d.target })),
-      tamper: dropped.map((d) => ({ path: d.path, reason: d.reason })),
+      tamper: testChanges.tamper.map((d) => ({ path: d.path, reason: d.reason })),
       interfaceCoupled: req.lock.interfaceCoupled,
       coarseGrading: req.lock.coarseGrading,
       flakyExcluded: req.lock.flakyDropped,
@@ -312,12 +320,14 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
       contamination,
       network: { denied: denied.map((d) => ({ target: d.target, reason: d.reason })), attachedNetworks: attached },
       permissionDenials: observation?.permissionDenials ?? [],
-      tamper: dropped,
+      tamper: testChanges.tamper,
+      agentTests: { added: testChanges.added, appended: testChanges.appended, edited: testChanges.edited, deleted: testChanges.deleted },
       preflight: { ok: checks.length > 0 && checks.every((c) => c.ok), failed: checks.filter((c) => !c.ok).map((c) => c.name) },
       riskSignals: {
         filesChanged: changedPaths.length,
         filesOutsideReference: changedPaths.filter((p) => !refFiles.has(p)),
         deletions: deletedPaths.length,
+        agentWroteTests: testChanges.added.length + testChanges.appended.length + testChanges.edited.length > 0,
         patchBytes: Buffer.byteLength(patchText),
         referencePatchBytes: Buffer.byteLength(referencePatch),
       },

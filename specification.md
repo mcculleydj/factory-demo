@@ -102,7 +102,7 @@ flowchart LR
 - Auxiliary models are not allowlisted or policed.
 
 ## Grading (grader container, no network, no credentials)
-1. The host validates the diff (no traversal or symlinks; drop edits to `protectedPaths`, test globs and `.git`, recorded as `tamper`), then copies the patch and the team's files into a fresh container from the task image.
+1. The host validates the diff (no traversal or symlinks; drop edits to `protectedPaths`, test globs and `.git`; the dropped paths never reach the grader). `tamper` is recorded for protected paths, symlinks and the like, and for changes to existing tests: a test file deleted, or an existing test file with lines changed or removed. A new test file, or lines only added to an existing test file, is not tamper. Everything the agent changed under the test globs is kept as evidence in `agent.tests.patch`; grading still uses only the original and hidden tests, then copies the patch and the team's files into a fresh container from the task image.
 2. Apply the patch (`bad_patch` on failure). **Regression run:** restore test files to base versions and run; every P2P ID must pass; a missing ID is `regression_missing`.
 3. **Target run:** overlay the fix-version target files and run; every F2P ID must pass. A load error is `target_failed` with detail `load_error` and does not affect the regression result.
 4. Result files are copied out and parsed on the host. Malformed output is `harness_error` or fail, never a crash or pass. Agent-written code never runs on the host.
@@ -121,14 +121,14 @@ flowchart LR
 ## Evidence bundle and UX
 ```
 results/<suite-run>/<task>/<agent>/attempt-<n>/
-  result.json   agent.patch   reference.patch   ticket.md
+  result.json   agent.patch   agent.tests.patch (when the agent touched test files; never graded)   reference.patch   ticket.md
   transcript.jsonl   proxy.log   tests/{regression,target}.json + logs
 ```
-- `result.json` is schema-versioned: outcome and ordered `reasons` with evidence paths; target x/y and regression a/b with failing test IDs; pinned model vs all models seen (role, tokens, credits) and main-loop proof state; wall time split into agent and grading; flags; contamination evidence; `parity` (capabilities, flags used, CLI versions); reproduction info (image tag, tree hash, harness version, task lock hash); objective risk signals; optional `humanBaseline`; reserved optional `review`.
+- `result.json` is schema-versioned: outcome and ordered `reasons` with evidence paths; target x/y and regression a/b with failing test IDs; pinned model vs all models seen (role, tokens, credits) and main-loop proof state; agent time and grading time as separate figures; whether the agent wrote tests (`riskSignals.agentWroteTests`, with `agentTests` listing added, appended, edited and deleted test files); flags; contamination evidence; `parity` (capabilities, flags used, CLI versions); reproduction info (image tag, tree hash, harness version, task lock hash); objective risk signals; optional `humanBaseline`; reserved optional `review`.
 - Risk signals, not a verdict: diff size vs reference, files touched outside the reference's files, edits to config/lockfiles/tests, deletions, new dependencies, whether the agent ran the tests itself and the last run passed.
-- `--repeats N` (default 1): per-task pass rate k/n; the report says n=1 is anecdotal.
-- `summary.md` and the terminal table, per task and agent: verdict, F2P x/y, P2P a/b, wall, cost, models used, files changed vs reference, flags. Separate counts for pass, fail, invalid and harness_error. Per-agent totals, a list of invalid and harness runs with causes, and a task eligibility table.
-- `pilot show <run>` (last, droppable): plain-text drill-down of the ticket, agent diff vs reference diff, test table, cost and model table, agent action timeline, flags.
+- `--repeats N` (default 1): per-task pass rate k/n; with several agents the attempts alternate (A1, B1, A2, B2, ...) rather than running all attempts of one agent first; the report says n=1 is anecdotal.
+- `summary.md` and the terminal table, per task and agent: verdict, F2P x/y, P2P a/b, agent time and grading time (separate columns, no combined headline), model calls and tokens per run (`unreported` when the agent's CLI reported none, never 0; `>=` when only some models reported), whether the agent wrote tests, cost, models used, files changed vs reference, flags. Separate counts for pass, fail, invalid and harness_error. Per-agent totals, a list of invalid and harness runs with causes, and a task eligibility table.
+- `pilot show <run>` (last, droppable): plain-text drill-down of the ticket, agent diff vs reference diff, test table, time, calls and token figures, whether the agent wrote tests, cost and model table, agent action timeline, flags.
 - `PASS` means "passes the team's tests", not "mergeable". No LLM judge in v1.
 
 ## Verifying agents before spending credits

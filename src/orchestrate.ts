@@ -88,9 +88,10 @@ export async function runSuite(i: SuiteRunInput): Promise<SuiteRunResult> {
   new EvidenceWriter(suiteDir, new SecretRegistry()).writeJson('index.json', { schema: 1, meta, runs: [], unreadable: [] });
 
   let attempted = 0;
+  // Attempts alternate between agents (A1, B1, A2, B2, ...) so drift in host or API load hits every agent alike.
   for (const { task, lock } of runnable)
-    for (const agent of agents)
-      for (let attempt = 1; attempt <= repeats; attempt++) {
+    for (let attempt = 1; attempt <= repeats; attempt++)
+      for (const agent of agents) {
         log(`run ${task.config.id} / ${agent.id} attempt ${attempt}/${repeats}`);
         const req: RunRequest = {
           suiteRunId,
