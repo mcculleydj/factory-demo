@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { attributeUsage, proveMainLoop, type ExitInfo } from './proof.js';
 import type { AgentAdapter, CommandSpec, Observation, ModelUsage, ToolEvent, PermissionDenial } from './types.js';
 
 export const FAKE_AGENT_SCRIPT = fileURLToPath(new URL('../../assets/fake-agent.mjs', import.meta.url));
@@ -35,7 +36,7 @@ export class FakeAdapter implements AgentAdapter {
     };
   }
 
-  parseEvents(stdout: string, _stderr: string): Observation {
+  parseEvents(stdout: string, _stderr: string, exit?: ExitInfo): Observation {
     const lines = stdout.split('\n');
     const lastRaw = lines[lines.length - 1] ?? '';
     const events: Record<string, unknown>[] = [];
@@ -72,24 +73,8 @@ export class FakeAdapter implements AgentAdapter {
         case 'done': completed = true; claim = typeof e.claim === 'string' ? e.claim : null; break;
       }
     }
-    const mainSet = [...new Set(mainTurns)];
-    let main: string[] = mainSet;
-    let proof: Observation['mainLoop']['proof'] = 'none';
-    if (mainSet.length === 0) {
-      // No per-turn labels: only a single reported model can be attributed to the main loop.
-      const ids = usage ? [...new Set(usage.map((u) => u.id))] : [];
-      if (ids.length > 1) proof = 'ambiguous';
-      else if (ids.length === 1 && (initModel === null || initModel === ids[0])) { main = ids; proof = 'complete'; }
-      else if (initModel) { main = [initModel]; proof = 'partial'; }
-    } else proof = usage ? 'complete' : 'partial';
-    const models: ModelUsage[] = (usage ?? []).map((u) => ({
-      id: u.id,
-      role: u.role === 'auxiliary' ? 'auxiliary' : u.role === 'main' || main.includes(u.id) ? 'main' : 'unknown',
-      inputTokens: u.in ?? null,
-      outputTokens: u.out ?? null,
-      credits: null,
-      calls: null,
-    }));
+    const { models: main, proof } = proveMainLoop({ initModel, mainTurnModels: mainTurns, usageModels: usage ? usage.map((u) => u.id) : null, completed, exit });
+    const models: ModelUsage[] = attributeUsage((usage ?? []).map((u) => ({ id: u.id, role: u.role, inputTokens: u.in, outputTokens: u.out })), main);
     if (models.length === 0 && initModel) models.push({ id: initModel, role: 'unknown', inputTokens: null, outputTokens: null, credits: null, calls: null });
     return { models, mainLoop: { models: main, proof }, toolEvents, permissionDenials: denials, serverToolUse: server, completed, claim, truncatedLastLine: truncated };
   }
