@@ -1,0 +1,33 @@
+{
+  "id": "TASK-7",
+  "repo": "/Users/daren/dev/hono-task-repo",
+  "baseCommit": "ee88684625077a2cd0e2f4613e593e2635ffe4c7",
+  "fixCommit": "17ad0e21f5a91c939eeafa3df05793a8ea60f016",
+  "fixMergedAt": "2026-10-30T12:04:12Z",
+  "ticket": "ticket.md",
+  "image": {
+    "base": "pilot-hono-base:1",
+    "setup": "pnpm install --frozen-lockfile",
+    "user": "node",
+    "ignore": [
+      "node_modules"
+    ],
+    "dependencyFiles": [
+      "pnpm-lock.yaml",
+      "package.json"
+    ]
+  },
+  "tests": {
+    "baseFiles": [
+      "src/context.test.ts"
+    ],
+    "targetFiles": [
+      "src/context.test.ts"
+    ],
+    "command": "npx vitest run {file} --reporter=junit --outputFile={result}",
+    "format": "junit",
+    "timeoutSec": 300
+  },
+  "protectedPaths": [],
+  "timeoutSec": 1800
+}
