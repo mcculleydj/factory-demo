@@ -19,6 +19,17 @@ const meta: SuiteMeta = {
   ],
 };
 
+describe('summary.md: no model response', () => {
+  const dir = tmp();
+  writeAttempt(dir, 't1', 'a1', 1, { outcome: 'pass' });
+  writeAttempt(dir, 't1', 'a1', 2, { outcome: 'harness_error', reason: 'no_model_response', reasons: ['the agent never got a model response (model_provider_unreachable, zero tokens used); the proxy denied prem.factory.ai:443'], target: null, regression: null });
+  const text = writeReport(dir, meta);
+  it('shows the cause and keeps the run out of the pass-rate denominator', () => {
+    expect(text).toContain('t1 / a1 attempt 2: harness_error (no_model_response): the agent never got a model response (model_provider_unreachable, zero tokens used); the proxy denied prem.factory.ai:443');
+    expect(text).toContain('| a1 | 1 | 0 | 0 | 1 | 1/1 |');
+  });
+});
+
 describe('summary.md', () => {
   const dir = tmp();
   writeAttempt(dir, 't1', 'a1', 1, { outcome: 'pass' });

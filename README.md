@@ -11,7 +11,7 @@ npm run build
 node dist/cli.js validate <suite.json>               # derive and lock test sets; lists eligible and ineligible tasks
 node dist/cli.js build-image <task.json>             # the only networked step
 node dist/cli.js smoke <agent-id> --suite <suite>    # stub-model check, cached per CLI version + config hash
-node dist/cli.js run <suite.json> [--repeats N] [--out DIR]
+node dist/cli.js run <suite.json> [--repeats N] [--agent ID] [--out DIR]   # --agent runs one agent from the suite
 node dist/cli.js report <suite-run-dir>              # rebuild index.json and summary.md
 node dist/cli.js show <run-dir|last> [--out DIR]     # drill into one attempt
 ```
@@ -22,7 +22,9 @@ node dist/cli.js show <run-dir|last> [--out DIR]     # drill into one attempt
 
 Results go to `./results/<suite-run>/<task>/<agent>/attempt-<n>/` and contain customer source. They stay local. The harness refuses to write them unless `results/` is git-ignored (also for `--out`).
 
-Each suite run also gets `index.json` and `summary.md`. The summary has a verdict per task and agent (pass rate k/n with `--repeats`), F2P x/y, P2P a/b, wall time, cost, models used, files changed vs the reference fix, flags, counts per agent, the invalid and harness_error runs with causes, and a task eligibility table. `harness_error` runs are excluded from pass rates. A single attempt is anecdotal: use `--repeats`.
+Each suite run also gets `index.json` and `summary.md`. The summary has a verdict per task and agent (pass rate k/n with `--repeats`), F2P x/y, P2P a/b, wall time, cost, models used, files changed vs the reference fix, flags, counts per agent, the invalid and harness_error runs with causes, and a task eligibility table. `harness_error` runs are excluded from pass rates. A run where the agent never got a model response (provider unreachable, rejected credentials, zero tokens) is a `harness_error` (`no_model_response`) with the cause and any denied host, never a fail or invalid.
+
+`--agent ID` runs only that agent. Its smoke pass is still required, other agents' are not, and the summary and index list only that agent. A single attempt is anecdotal: use `--repeats`.
 
 `PASS` means "passes the team's tests", not "mergeable". There is no LLM judge. Risk signals are signals, not a verdict.
 

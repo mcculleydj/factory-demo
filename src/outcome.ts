@@ -15,6 +15,7 @@ export type HarnessStage =
   | 'task_validation'
   | 'agent_startup'
   | 'agent_permissions'
+  | 'no_model_response'
   | 'grader'
   | 'watchdog';
 
@@ -35,6 +36,8 @@ export interface ClassifyInput {
   tunnelToModelApi: boolean;
   contamination: ContaminationEvidence[];
   grade: GradeSummary | null;
+  /** Hosts the proxy denied during the run, named in the cause when the agent never got a model response. */
+  deniedHosts?: string[];
 }
 
 export interface Classification {
@@ -83,6 +86,12 @@ export function classify(i: ClassifyInput): Classification {
   const inSpecDenials = obs?.permissionDenials.filter((d) => d.inSpec) ?? [];
   if (inSpecDenials.length > 0) {
     return { ...base, outcome: 'harness_error', reason: 'agent_permissions', reasons: [`a capability the spec grants was denied: ${[...new Set(inSpecDenials.map((d) => d.tool))].join(', ')}`] };
+  }
+
+  if (obs?.noModelResponse) {
+    const hosts = [...new Set(i.deniedHosts ?? [])];
+    const cause = `the agent never got a model response (${obs.noModelResponse.cause}, zero tokens used)` + (hosts.length ? `; the proxy denied ${hosts.join(', ')}` : '');
+    return { ...base, outcome: 'harness_error', reason: 'no_model_response', reasons: [cause] };
   }
 
   const invalid: { reason: InvalidReason; text: string }[] = [];

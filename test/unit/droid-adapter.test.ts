@@ -13,6 +13,26 @@ const completion = (byModel: Record<string, object>, extra: object = {}) =>
   JSON.stringify({ type: 'completion', finalText: 'ok', usage: { by_model: byModel }, tool_call_counts: {}, ...extra });
 const entry = { input_tokens: 10, output_tokens: 5, factory_credits: 0.5, model_calls: 2 };
 
+describe('droid adapter: no model response', () => {
+  const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, factory_credits: 0, thinking_tokens: 0, by_model: {} };
+  const loopErr = JSON.stringify({ type: 'error', source: 'agent_loop', message: 'Your request to the LLM failed due to network issues. Please try again later.', error_code: 'network_error' });
+  const cliErr = (over: object = {}) => JSON.stringify({ type: 'error', source: 'cli', message: 'Your request to the LLM failed due to network issues. Please try again later.', error_code: 'network_error', turnAssistantMessageCount: 0, usage: zero, tool_call_counts: {}, completion_reason: 'model_provider_unreachable', ...over });
+  it('reads the evidence-shaped run (init, then network_error with zero tokens) as no model response', () => {
+    const o = new DroidAdapter().parseEvents([init('claude-x'), loopErr, cliErr()].join('\n'), '', { code: 1, timedOut: false });
+    expect(o.completed).toBe(false);
+    expect(o.noModelResponse).toEqual({ cause: 'model_provider_unreachable (network_error)' });
+  });
+  it('reads an auth_error the same way', () => {
+    const o = new DroidAdapter().parseEvents([init('claude-x'), cliErr({ error_code: 'auth_error', completion_reason: 'auth_error' })].join('\n'), '', { code: 1, timedOut: false });
+    expect(o.noModelResponse).toEqual({ cause: 'auth_error' });
+  });
+  it('does not when tokens were used or assistant turns happened', () => {
+    const used = { ...zero, input_tokens: 40, by_model: { 'claude-x': { input_tokens: 40 } } };
+    expect(new DroidAdapter().parseEvents([init('claude-x'), cliErr({ usage: used })].join('\n'), '', { code: 1, timedOut: false }).noModelResponse).toBeUndefined();
+    expect(new DroidAdapter().parseEvents([init('claude-x'), cliErr({ turnAssistantMessageCount: 3 })].join('\n'), '', { code: 1, timedOut: false }).noModelResponse).toBeUndefined();
+  });
+});
+
 describe('droid adapter: buildCommand', () => {
   it('sets permission, tool and context flags explicitly and keeps credentials out of argv', () => {
     const c = build({ effort: 'high' });
@@ -22,7 +42,7 @@ describe('droid adapter: buildCommand', () => {
       '--require-folder-trust', '--no-telemetry', '--no-cloud-sync', '-o', 'stream-json', '--cwd', '/work', '-f', '/opt/pilot-agent/prompt.md',
     ]);
     expect(c.secretEnv).toEqual(['FACTORY_API_KEY']);
-    expect(c.allowedHosts).toEqual(['api.factory.ai']);
+    expect(c.allowedHosts).toEqual(['api.factory.ai', 'prem.factory.ai']);
     expect(Object.keys(c.env).some((k) => k.startsWith('FACTORY_API_BASE_URL'))).toBe(false);
   });
   it('maps capabilities to the offered tool list', () => {

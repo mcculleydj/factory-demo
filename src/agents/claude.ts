@@ -114,6 +114,17 @@ export class ClaudeAdapter implements AgentAdapter {
     for (const d of result && Array.isArray(result.permission_denials) ? result.permission_denials : []) {
       if (isObj(d) && typeof d.tool_name === 'string') denials.push({ tool: d.tool_name, inSpec: inSpec.has(d.tool_name) });
     }
+    let noModelResponse: { cause: string } | undefined;
+    if (result && result.is_error === true && !denials.length && toolEvents.length === 0 && mainTurns.length === 0) {
+      const u = isObj(result.usage) ? result.usage : {};
+      const zero = (num(u.input_tokens) ?? 0) === 0 && (num(u.output_tokens) ?? 0) === 0 && (usageIds?.length ?? 0) === 0;
+      if (zero) {
+        const status = num(result.api_error_status);
+        const text = typeof result.result === 'string' ? result.result : '';
+        if (status === 401 || status === 403 || /invalid api key|authentication|unauthori[sz]ed|\/login/i.test(text)) noModelResponse = { cause: 'auth_error' };
+        else if (status === null && /unable to connect|connection (error|refused)|ECONN|ENOTFOUND|ETIMEDOUT|fetch failed|network/i.test(text)) noModelResponse = { cause: 'model_provider_unreachable' };
+      }
+    }
     const st = result && isObj((result.usage as Json | undefined)?.server_tool_use) ? ((result.usage as Json).server_tool_use as Json) : {};
     return {
       models,
@@ -122,6 +133,7 @@ export class ClaudeAdapter implements AgentAdapter {
       permissionDenials: denials,
       serverToolUse: { webSearch: num(st.web_search_requests) ?? 0, webFetch: num(st.web_fetch_requests) ?? 0 },
       completed,
+      ...(noModelResponse ? { noModelResponse } : {}),
       claim: result && typeof result.result === 'string' ? result.result : null,
       truncatedLastLine: truncated,
     };

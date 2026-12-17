@@ -13,6 +13,24 @@ const base = (over: Partial<ClassifyInput> = {}): ClassifyInput => ({
   ...over,
 });
 
+describe('no model response', () => {
+  const none = (cause: string) => obs({ completed: false, noModelResponse: { cause }, mainLoop: { models: [PINNED], proof: 'partial' }, models: [] });
+  it('is a harness error with the cause and the denied host, never an agent crash', () => {
+    const c = classify(base({ agent: { timedOut: false, exitCode: 1 }, observation: none('model_provider_unreachable'), deniedHosts: ['prem.factory.ai:443'], grade: null }));
+    expect(c).toMatchObject({ outcome: 'harness_error', reason: 'no_model_response', gradedAt: null });
+    expect(c.reasons[0]).toContain('model_provider_unreachable');
+    expect(c.reasons[0]).toContain('prem.factory.ai:443');
+  });
+  it('is a harness error rather than invalid when the model cannot be proven', () => {
+    const o = obs({ completed: false, noModelResponse: { cause: 'auth_error' }, mainLoop: { models: [], proof: 'none' }, models: [] });
+    expect(classify(base({ agent: { timedOut: false, exitCode: 1 }, observation: o, grade: null }))).toMatchObject({ outcome: 'harness_error', reason: 'no_model_response' });
+  });
+  it('a genuine crash with tokens used is still a fail', () => {
+    const o = obs({ completed: false, mainLoop: { models: [PINNED], proof: 'partial' } });
+    expect(classify(base({ agent: { timedOut: false, exitCode: 1 }, observation: o }))).toMatchObject({ outcome: 'fail', reason: 'agent_crash' });
+  });
+});
+
 describe('classify precedence', () => {
   it('passes a clean run', () => {
     expect(classify(base())).toMatchObject({ outcome: 'pass', reason: null });

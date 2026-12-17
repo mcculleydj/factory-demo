@@ -2,6 +2,12 @@ import { attributeUsage, proveMainLoop, type ExitInfo } from './proof.js';
 import type { AgentAdapter, Capabilities, CommandSpec, ModelUsage, Observation, PermissionDenial, ToolEvent } from './types.js';
 
 export const DROID_HOST = 'api.factory.ai';
+/**
+ * Droid sends its inference requests to prem.factory.ai: in a real run the proxy denied this host right after the
+ * api.factory.ai tunnels, the CLI then reported network_error / model_provider_unreachable with zero tokens.
+ */
+export const DROID_INFERENCE_HOST = 'prem.factory.ai';
+const NO_RESPONSE_REASONS = new Set(['model_provider_unreachable', 'auth_error']);
 
 /** Droid tool names granted per capability. Droid's init event lists every registered tool, so the offered set is pinned with --only-tools. */
 const TOOLS_BY_CAPABILITY: Record<'read' | 'edit' | 'shell', string[]> = {
@@ -60,7 +66,7 @@ export class DroidAdapter implements AgentAdapter {
       const s = this.opts.smoke!;
       return { argv, env: { FACTORY_API_BASE_URL: s.baseUrl, ...(s.caCertPath ? { NODE_EXTRA_CA_CERTS: s.caCertPath } : {}) }, secretEnv: ['FACTORY_API_KEY'], allowedHosts: [s.host], files: s.files ?? [] };
     }
-    return { argv, env: {}, secretEnv: ['FACTORY_API_KEY'], allowedHosts: [DROID_HOST], files: [] };
+    return { argv, env: {}, secretEnv: ['FACTORY_API_KEY'], allowedHosts: [DROID_HOST, DROID_INFERENCE_HOST], files: [] };
   }
 
   parseEvents(stdout: string, _stderr: string, exit?: ExitInfo): Observation {
@@ -82,6 +88,7 @@ export class DroidAdapter implements AgentAdapter {
     let refused: Record<string, number> = {};
     let completed = false;
     let claim: string | null = null;
+    let noModelResponse: { cause: string } | undefined;
     const toolEvents: ToolEvent[] = [];
     const byCallId = new Map<string, ToolEvent>();
     const inSpec = new Set(this.opts.inSpecTools ?? droidTools({ read: true, edit: true, shell: true }));
@@ -104,6 +111,14 @@ export class DroidAdapter implements AgentAdapter {
           const out = typeof e.value === 'string' ? e.value : errorMessage(e.error);
           if (ev) { ev.isError = isError; if (out !== undefined) ev.output = out; }
           else toolEvents.push({ name: String(e.toolId ?? ''), isError, output: out });
+          break;
+        }
+        case 'error': {
+          const reason = typeof e.completion_reason === 'string' ? e.completion_reason : typeof e.error_code === 'string' ? e.error_code : null;
+          if (reason && (NO_RESPONSE_REASONS.has(reason) || e.error_code === 'network_error' || e.error_code === 'auth_error') && usedNoTokens(e)) {
+            const code = typeof e.error_code === 'string' ? e.error_code : null;
+            noModelResponse = { cause: reason + (code && code !== reason ? ` (${code})` : '') };
+          }
           break;
         }
         case 'completion': {
@@ -133,8 +148,18 @@ export class DroidAdapter implements AgentAdapter {
       main,
     );
     if (models.length === 0 && initModel) models.push({ id: initModel, role: 'unknown', inputTokens: null, outputTokens: null, credits: null, calls: null });
-    return { models, mainLoop: { models: main, proof }, toolEvents, permissionDenials: denials, serverToolUse: { webSearch: 0, webFetch: 0 }, completed, claim, truncatedLastLine: truncated };
+    return { models, mainLoop: { models: main, proof }, toolEvents, permissionDenials: denials, serverToolUse: { webSearch: 0, webFetch: 0 }, completed, ...(noModelResponse && !completed ? { noModelResponse } : {}), claim, truncatedLastLine: truncated };
   }
+}
+
+/** Only an error event that carries a usage record with zero tokens and no assistant turns counts as "no model response". */
+function usedNoTokens(e: Record<string, unknown>): boolean {
+  const u = e.usage;
+  if (!u || typeof u !== 'object') return false;
+  const { input_tokens: i, output_tokens: o, by_model: b } = u as { input_tokens?: unknown; output_tokens?: unknown; by_model?: unknown };
+  if (i !== 0 || o !== 0) return false;
+  if (b && typeof b === 'object' && Object.keys(b).length > 0) return false;
+  return e.turnAssistantMessageCount === undefined || e.turnAssistantMessageCount === 0;
 }
 
 function errorMessage(err: unknown): string | undefined {
