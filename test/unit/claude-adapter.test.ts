@@ -47,7 +47,7 @@ describe('claude adapter: parseEvents on Stage 0 fixtures', () => {
     const o = a.parseEvents(fx('claude-success.jsonl'), '', { code: 0, timedOut: false });
     expect(o.completed).toBe(true);
     expect(o.mainLoop).toEqual({ models: ['claude-sonnet-4-5'], proof: 'complete' });
-    expect(o.models).toEqual([{ id: 'claude-sonnet-4-5', role: 'main', inputTokens: 500, outputTokens: 100, credits: null, calls: null }]);
+    expect(o.models).toEqual([{ id: 'claude-sonnet-4-5', role: 'main', inputTokens: 500, outputTokens: 100, credits: null, costUsd: 0.003, calls: null }]);
     expect(o.toolEvents.map((t) => t.name)).toEqual(['Write', 'Bash', 'Bash', 'Bash']);
     expect(o.toolEvents[1]!.output).toContain('hello from stub');
     expect(o.permissionDenials).toEqual([]);

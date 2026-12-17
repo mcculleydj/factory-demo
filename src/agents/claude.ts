@@ -102,10 +102,10 @@ export class ClaudeAdapter implements AgentAdapter {
     // proveMainLoop trusts the labelled turns. If the final usage never mentions a model that ran a main turn, the two records contradict each other.
     if (proof === 'complete' && usageIds && !proven.models.every((m) => usageIds.includes(m))) proof = 'ambiguous';
     const models: ModelUsage[] = attributeUsage(
-      Object.entries(modelUsage ?? {}).map(([id, u]) => ({ id, inputTokens: num(u.inputTokens), outputTokens: num(u.outputTokens) })),
+      Object.entries(modelUsage ?? {}).map(([id, u]) => ({ id, inputTokens: num(u.inputTokens), outputTokens: num(u.outputTokens), costUsd: num(u.costUSD) })),
       proven.models,
     );
-    if (models.length === 0 && initModel) models.push({ id: initModel, role: 'unknown', inputTokens: null, outputTokens: null, credits: null, calls: null });
+    if (models.length === 0 && initModel) models.push({ id: initModel, role: 'unknown', inputTokens: null, outputTokens: null, credits: null, costUsd: null, calls: null });
 
     const denials: PermissionDenial[] = [];
     for (const d of result && Array.isArray(result.permission_denials) ? result.permission_denials : []) {

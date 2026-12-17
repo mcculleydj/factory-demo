@@ -8,11 +8,13 @@ export interface FakeResult {
   flags?: string[];
   target?: { passed: boolean; expected: number } | null;
   regression?: { passed: boolean; expected: number; failing: string[]; missing: string[] } | null;
-  seen?: { id: string; role: string; inputTokens?: number | null; outputTokens?: number | null; credits?: number | null }[];
+  seen?: { id: string; role: string; inputTokens?: number | null; outputTokens?: number | null; credits?: number | null; costUsd?: number | null }[];
+  adapter?: string;
   agentMs?: number;
   gradingMs?: number;
   filesChanged?: number;
   outside?: string[];
+  gradedAt?: string | null;
 }
 
 /** Writes a result.json shaped like the one runOnce produces, plus the files show reads. */
@@ -30,6 +32,8 @@ export function writeAttempt(suiteDir: string, task: string, agent: string, atte
     regression: r.regression === undefined ? { passed: true, expected: 5, failing: [], missing: [] } : r.regression,
     models: { pinned: 'm1', seen: r.seen ?? [{ id: 'm1', role: 'main', inputTokens: 10, outputTokens: 5, credits: 1.5 }], mainLoop: null },
     timing: { agentMs: r.agentMs ?? 4000, gradingMs: r.gradingMs ?? 1000 },
+    agent: r.adapter ? { adapter: r.adapter } : undefined,
+    gradedAt: r.gradedAt,
     riskSignals: { filesChanged: r.filesChanged ?? 1, filesOutsideReference: r.outside ?? [] },
   };
   writeFileSync(path.join(dir, 'result.json'), JSON.stringify(result));

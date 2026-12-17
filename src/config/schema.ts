@@ -98,6 +98,8 @@ export const SuiteConfig = z.object({
   repeats: z.number().int().positive().default(1),
   projectContextFiles: z.enum(['off', 'on']).default('off'),
   agentTimeoutSec: z.number().int().positive().optional(),
+  /** How long a smoke pass keeps unlocking suite runs. */
+  smokeMaxAgeDays: z.number().positive().default(7),
 });
 export type SuiteConfig = z.infer<typeof SuiteConfig>;
 

@@ -123,6 +123,33 @@ describe('runSuite', () => {
     });
   });
 
+  describe('smoke pass expiry', () => {
+    const real = fakeAgent('d1', 'droid');
+    const T0 = Date.parse('2026-03-01T00:00:00Z');
+    const setup = (extra: object = {}) => {
+      const root = tmp();
+      const suite = suiteOf([real], extra);
+      const hash = smokeConfigHash({ adapter: 'droid', model: 'm', effort: undefined, args: [] }, suite.capabilities, 'off');
+      const results = path.join(root, 'r');
+      SmokeCache.load(results, { now: () => T0 }).record(smokeKey('droid', '1', hash), { passed: true, adapter: 'droid', cliVersion: '1' });
+      return { suite, results, t: makeTask(path.join(root, 't'), 't') };
+    };
+    const go = (s: ReturnType<typeof setup>, now: number) =>
+      runSuite({ suite: s.suite, tasks: [s.t], resultsRoot: s.results, hostEnv: {}, adapterFor, cliVersionFor: async () => '1', runner: recorder().runner, now: () => now });
+
+    it('a pass older than 7 days (the default) no longer unlocks a run', async () => {
+      const s = setup();
+      expect((await go(s, T0 + 7 * 86_400_000)).attempted).toBe(1);
+      await expect(go(s, T0 + 7 * 86_400_000 + 1)).rejects.toThrow(/expires after 7 day/);
+    });
+
+    it('the max age is configurable per suite', async () => {
+      const s = setup({ smokeMaxAgeDays: 1 });
+      await expect(go(s, T0 + 2 * 86_400_000)).rejects.toBeInstanceOf(SmokeRequiredError);
+      expect((await go(s, T0 + 3_600_000)).attempted).toBe(1);
+    });
+  });
+
   it('refuses when the results directory is inside a repo and not ignored', async () => {
     const root = tmp();
     execFileSync('git', ['init', '-q'], { cwd: root });

@@ -8,6 +8,8 @@ export interface ModelUsage {
   inputTokens: number | null;
   outputTokens: number | null;
   credits: number | null;
+  /** The CLI's own USD estimate (claude `costUSD`, a list-price figure, not billing). Absent for adapters that report credits. */
+  costUsd?: number | null;
   calls: number | null;
 }
 
