@@ -49,6 +49,11 @@ describe('classify precedence', () => {
     const o = obs({ permissionDenials: [{ tool: 'Edit', inSpec: true }] });
     expect(classify(base({ observation: o }))).toMatchObject({ outcome: 'harness_error', reason: 'agent_permissions' });
   });
+  it('rejected-arguments calls do not stop grading and add a flag', () => {
+    const o = obs({ rejectedToolCalls: [{ tool: 'Read', message: 'Tool call rejected, nothing was run' }] });
+    expect(classify(base({ observation: o })).outcome).toBe('pass');
+    expect(computeFlags({ proxyDenied: [], tamper: [], interfaceCoupled: false, coarseGrading: false, flakyExcluded: [], observation: o, proof: 'complete', patchRedacted: false, secretInOutput: false, backstopHit: false, webAttempts: [] })).toContain('tool_calls_rejected');
+  });
   it('out-of-spec denial is graded normally', () => {
     const o = obs({ permissionDenials: [{ tool: 'WebFetch', inSpec: false }] });
     expect(classify(base({ observation: o })).outcome).toBe('pass');

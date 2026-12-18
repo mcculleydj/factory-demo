@@ -120,3 +120,31 @@ describe('droid adapter: refusals', () => {
     ]);
   });
 });
+
+describe('droid adapter: rejected-arguments calls vs denials', () => {
+  const call = (id: string, tool: string) => JSON.stringify({ type: 'tool_call', id, toolId: tool, toolName: tool, parameters: {} });
+  const err = (id: string, tool: string, message: string) => JSON.stringify({ type: 'tool_result', id, toolId: tool, isError: true, error: { type: 'tool_error', message } });
+  const rejectedMsg = 'Error: Tool call rejected, nothing was run: its arguments (56 characters) were complete but not valid JSON. Re-send the call.';
+  const counts = (n: Record<string, number>) => ({ tool_call_counts: Object.fromEntries(Object.entries(n).map(([k, v]) => [k, { calls: v, failed: 0, refused: v }])) });
+
+  it('a refused call whose result is a rejected-arguments error is recorded, not a denial', () => {
+    const out = [init('m'), call('a', 'Read'), err('a', 'Read', rejectedMsg), completion({ m: entry }, counts({ Read: 1 }))].join('\n');
+    const o = new DroidAdapter().parseEvents(out, '');
+    expect(o.permissionDenials).toEqual([]);
+    expect(o.rejectedToolCalls).toEqual([{ tool: 'Read', message: expect.stringContaining('Tool call rejected, nothing was run') }]);
+  });
+  it('a refused call with any other error text stays an in-spec denial', () => {
+    const out = [init('m'), call('a', 'Edit'), err('a', 'Edit', 'Error: permission denied by policy'), completion({ m: entry }, counts({ Edit: 1 }))].join('\n');
+    const o = new DroidAdapter().parseEvents(out, '');
+    expect(o.permissionDenials).toEqual([{ tool: 'Edit', inSpec: true }]);
+    expect(o.rejectedToolCalls).toEqual([]);
+  });
+  it('only as many refusals are excused as there are rejected results; the rest stay denials', () => {
+    const out = [init('m'), call('a', 'Read'), err('a', 'Read', rejectedMsg), completion({ m: entry }, counts({ Read: 2 }))].join('\n');
+    expect(new DroidAdapter().parseEvents(out, '').permissionDenials).toEqual([{ tool: 'Read', inSpec: true }]);
+  });
+  it('a rejected result for one tool does not excuse a refusal of another', () => {
+    const out = [init('m'), call('a', 'Read'), err('a', 'Read', rejectedMsg), completion({ m: entry }, counts({ Read: 1, Edit: 1 }))].join('\n');
+    expect(new DroidAdapter().parseEvents(out, '').permissionDenials).toEqual([{ tool: 'Edit', inSpec: true }]);
+  });
+});

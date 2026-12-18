@@ -1,5 +1,5 @@
 import { attributeUsage, proveMainLoop, type ExitInfo } from './proof.js';
-import type { AgentAdapter, Capabilities, CommandSpec, ModelUsage, Observation, PermissionDenial, ToolEvent } from './types.js';
+import type { AgentAdapter, Capabilities, CommandSpec, ModelUsage, Observation, PermissionDenial, RejectedToolCall, ToolEvent } from './types.js';
 
 export const DROID_HOST = 'api.factory.ai';
 /**
@@ -7,6 +7,8 @@ export const DROID_HOST = 'api.factory.ai';
  * api.factory.ai tunnels, the CLI then reported network_error / model_provider_unreachable with zero tokens.
  */
 export const DROID_INFERENCE_HOST = 'prem.factory.ai';
+/** Droid's error result for a call whose arguments it could not use: "Tool call rejected, nothing was run: ...". */
+const REJECTED_ARGS = /^\s*(Error:\s*)?Tool call rejected, nothing was run/i;
 const NO_RESPONSE_REASONS = new Set(['model_provider_unreachable', 'auth_error']);
 
 /** Droid tool names granted per capability. Droid's init event lists every registered tool, so the offered set is pinned with --only-tools. */
@@ -137,8 +139,17 @@ export class DroidAdapter implements AgentAdapter {
         }
       }
     }
+    // The summary counts a rejected-arguments call as "refused" exactly like a denial. Only the tool_result tells them apart.
+    // Each matching error result is taken out of that tool's refused count; whatever is left stays a denial, so a
+    // count the events cannot account for (truncated stream, other error text) is still treated as a denial.
+    const rejectedToolCalls: RejectedToolCall[] = toolEvents
+      .filter((ev) => ev.isError === true && REJECTED_ARGS.test(ev.output ?? ''))
+      .map((ev) => ({ tool: ev.name, message: (ev.output ?? '').split('\n')[0]!.slice(0, 300) }));
+    const rejectedByTool: Record<string, number> = {};
+    for (const r of rejectedToolCalls) rejectedByTool[r.tool] = (rejectedByTool[r.tool] ?? 0) + 1;
     for (const [tool, n] of Object.entries(refused)) {
-      for (let k = 0; k < n; k++) denials.push({ tool, inSpec: inSpec.has(tool) });
+      const denied = n - Math.min(n, rejectedByTool[tool] ?? 0);
+      for (let k = 0; k < denied; k++) denials.push({ tool, inSpec: inSpec.has(tool) });
     }
 
     const usageIds = usageById ? Object.keys(usageById) : null;
@@ -148,7 +159,7 @@ export class DroidAdapter implements AgentAdapter {
       main,
     );
     if (models.length === 0 && initModel) models.push({ id: initModel, role: 'unknown', inputTokens: null, outputTokens: null, credits: null, calls: null });
-    return { models, mainLoop: { models: main, proof }, toolEvents, permissionDenials: denials, serverToolUse: { webSearch: 0, webFetch: 0 }, completed, ...(noModelResponse && !completed ? { noModelResponse } : {}), claim, truncatedLastLine: truncated };
+    return { models, mainLoop: { models: main, proof }, toolEvents, permissionDenials: denials, rejectedToolCalls, serverToolUse: { webSearch: 0, webFetch: 0 }, completed, ...(noModelResponse && !completed ? { noModelResponse } : {}), claim, truncatedLastLine: truncated };
   }
 }
 
