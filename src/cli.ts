@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-import { realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ClaudeAdapter } from './agents/claude.js';
 import { DroidAdapter } from './agents/droid.js';
 import type { AgentAdapter } from './agents/types.js';
 import { loadSuite, loadTask, type AgentConfig, type LoadedTask } from './config/schema.js';
+import { collectSavedPatches, loadDifferential, renderDifferentialMarkdown, runDifferential } from './differential.js';
 import { assertResultsIgnored } from './evidence.js';
-import { docker } from './exec.js';
+import { docker, git, mustOk } from './exec.js';
 import { buildTaskImage, computeImageTag, imageId } from './image.js';
 import { runSuite, SmokeRequiredError } from './orchestrate.js';
 import { collectRuns, findLastRun, loadMeta, renderShow, renderTable, writeReport } from './report.js';
@@ -61,6 +62,8 @@ export const USAGE = `usage: pilot <command>
   run <suite.json> [--repeats N] [--agent ID] [--out DIR]
   report <suite-run-dir>              rebuild index.json and summary.md from the stored results
   show <run-dir|last> [--out DIR]     drill down into one attempt
+  differential <task.json> --out DIR [--results DIR]
+                                      run the task's differential check on the base code, the reference fix and every saved agent patch (no agent runs)
   canary                              not available before Stage 3
 `;
 
@@ -178,6 +181,30 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const dir = target === 'last' ? findLastRun(path.resolve(deps.cwd, p.flags.get('out') ?? 'results')) : path.resolve(deps.cwd, target!);
         if (!dir) throw new Error('no runs found');
         deps.out(renderShow(dir));
+        return 0;
+      }
+      case 'differential': {
+        const p = parseArgs(rest, ['results', 'out']);
+        const [taskPath] = need(p, 1, '<task.json>');
+        const outDir = p.flags.get('out');
+        if (!outDir) throw new Error('differential needs --out <dir> (outside results/)');
+        const t = loadTask(path.resolve(deps.cwd, taskPath!));
+        const d = loadDifferential(t);
+        if (!d) throw new Error(`task ${t.config.id} declares no differential check (no differential.json next to task.json)`);
+        const lock = readLock(t.lockPath);
+        if (!lock || lock.taskHash !== t.hash) throw new Error(`task ${t.config.id} has no valid lock; run pilot validate first`);
+        if (!(await imageId(lock.imageTag))) throw new Error(`image ${lock.imageTag} is not built; run pilot build-image first`);
+        const saved = collectSavedPatches(path.resolve(deps.cwd, p.flags.get('results') ?? 'results'), t.config.id);
+        const referencePatch = (await mustOk(git(['diff', '--binary', '--no-renames', lock.baseCommit, lock.fixCommit], { cwd: t.repoPath }), 'reference diff')).stdout;
+        const labels: Record<string, string> = { base: 'base code (no change)' };
+        const variants = [{ id: 'base', patch: '' }, ...saved.map((s) => ({ id: s.id, patch: s.patch }))];
+        for (const s of saved) labels[s.id] = `${s.agent} (${s.id})${s.patch.length === 0 ? ', empty patch' : ''}`;
+        const rep = await runDifferential({ task: t, differential: d, imageTag: lock.imageTag, runId: Math.random().toString(36).slice(2, 10), referencePatch, variants });
+        mkdirSync(path.resolve(deps.cwd, outDir), { recursive: true });
+        writeFileSync(path.resolve(deps.cwd, outDir, `${t.config.id}.differential.json`), JSON.stringify({ ...rep, labels }, null, 2));
+        const md = renderDifferentialMarkdown(t.config.id, rep, labels);
+        writeFileSync(path.resolve(deps.cwd, outDir, `${t.config.id}.differential.md`), md);
+        deps.out(md);
         return 0;
       }
       case 'canary':
