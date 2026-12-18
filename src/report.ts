@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { summarizeVariant } from './differential.js';
 import { EvidenceWriter } from './evidence.js';
 import { SecretRegistry } from './redact.js';
 
@@ -44,6 +45,7 @@ export const ResultView = z
     agent: z.object({ adapter: z.string() }).partial().optional(),
     humanBaseline: z.unknown().optional(),
     claim: z.string().nullable().optional(),
+    differential: z.object({ status: z.string(), inputs: z.number(), differing: z.number(), error: z.string() }).partial().nullable().optional(),
   })
   .passthrough();
 export type ResultView = z.infer<typeof ResultView>;
@@ -199,6 +201,7 @@ export interface TableRow {
   models: string;
   files: string;
   flags: string;
+  differential: string;
 }
 const COLUMNS: { key: keyof TableRow; header: string }[] = [
   { key: 'task', header: 'Task' },
@@ -215,7 +218,10 @@ const COLUMNS: { key: keyof TableRow; header: string }[] = [
   { key: 'models', header: 'Models' },
   { key: 'files', header: 'Files vs reference' },
   { key: 'flags', header: 'Flags' },
+  { key: 'differential', header: 'Differential check (information only)' },
 ];
+/** The differential column only appears when some run has a check, so reports of tasks without one are unchanged. */
+const columnsFor = (rows: TableRow[]) => COLUMNS.filter((c) => c.key !== 'differential' || rows.some((r) => r.differential !== '-'));
 
 export function buildRows(runs: RunRecord[], meta: SuiteMeta | null, suiteDir: string | null): { rows: TableRow[]; anecdotal: boolean } {
   const taskIds = meta ? meta.tasks.map((t) => t.id) : [...new Set(runs.map((r) => r.task))];
@@ -250,6 +256,7 @@ export function buildRows(runs: RunRecord[], meta: SuiteMeta | null, suiteDir: s
           return s?.filesChanged === undefined ? '-' : `${s.filesChanged} changed, ${(s.filesOutsideReference ?? []).length} outside`;
         }),
         flags: flags.join(', ') || '-',
+        differential: per((r) => (r.result.differential ? summarizeVariant(r.result.differential) : '-')),
       });
     }
   return { rows, anecdotal };
@@ -263,9 +270,10 @@ function pad(s: string, n: number): string {
 export function renderTable(runs: RunRecord[], meta: SuiteMeta | null = null): string {
   const { rows } = buildRows(runs, meta, null);
   if (rows.length === 0) return '(no runs)\n';
-  const w = COLUMNS.map((c) => Math.max(c.header.length, ...rows.map((r) => cleanText(r[c.key]).length)));
+  const cols = columnsFor(rows);
+  const w = cols.map((c) => Math.max(c.header.length, ...rows.map((r) => cleanText(r[c.key]).length)));
   const line = (vals: string[]) => vals.map((v, i) => pad(cleanText(v), w[i]!)).join('  ').trimEnd();
-  return [line(COLUMNS.map((c) => c.header)), line(w.map((n) => '-'.repeat(n))), ...rows.map((r) => line(COLUMNS.map((c) => r[c.key])))].join('\n') + '\n';
+  return [line(cols.map((c) => c.header)), line(w.map((n) => '-'.repeat(n))), ...rows.map((r) => line(cols.map((c) => r[c.key])))].join('\n') + '\n';
 }
 
 export function renderSummary(runs: RunRecord[], meta: SuiteMeta | null, opts: { suiteDir?: string; unreadable?: string[] } = {}): string {
@@ -278,8 +286,10 @@ export function renderSummary(runs: RunRecord[], meta: SuiteMeta | null, opts: {
   out.push('## Results', '');
   if (rows.length === 0) out.push('No runs recorded.', '');
   else {
-    out.push('| ' + COLUMNS.map((c) => c.header).join(' | ') + ' |', '|' + COLUMNS.map(() => ' --- ').join('|') + '|');
-    for (const r of rows) out.push('| ' + COLUMNS.map((c) => cell(r[c.key])).join(' | ') + ' |');
+    const cols = columnsFor(rows);
+    out.push('| ' + cols.map((c) => c.header).join(' | ') + ' |', '|' + cols.map(() => ' --- ').join('|') + '|');
+    for (const r of rows) out.push('| ' + cols.map((c) => cell(r[c.key])).join(' | ') + ' |');
+    if (cols.length > COLUMNS.length - 1) out.push('', 'The differential check compares the patched code with the maintainer fix on generated inputs. "Differs from reference" is information about behavior, never a fail: it does not change the verdict, the counts or the pass rate.');
     out.push('', 'Where a cell lists several values, they are the attempts in order. Agent time is the time the agent ran; grading time is the separate test run afterwards. Calls and tokens come from what each agent CLI reported; `unreported` means it reported none (never zero), and `>=` means only some models reported. Agent tests says whether the agent wrote or edited any test files (kept in `agent.tests.patch`, never graded). Cost is in the unit each agent reports: droid in Factory credits (`factory_credits`), claude as the CLI estimate in USD (`costUSD`, a list-price figure, not billing). `n/a` means none were reported. `>=` with "incomplete" means some attempts reported no cost, so the figure is a lower bound, not a total.', '');
   }
 
@@ -463,6 +473,23 @@ export function renderShow(runDir: string): string {
     const w = [0, 1, 2].map((i) => Math.max(...rows.map((x) => cleanText(x[i]!).length)));
     for (const x of rows) o.push(x.map((v, i) => pad(cleanText(v), w[i]!)).join('  ').trimEnd());
   } else o.push('(no per-test results)');
+
+  h('Differential check (information only; never changes the verdict)');
+  if (r.differential) {
+    o.push(summarizeVariant(r.differential));
+    if (r.differential.error) o.push(`error: ${short(r.differential.error, 300)}`);
+    const dj = read(path.join(rd, 'differential.json'));
+    if (dj !== null) {
+      try {
+        const d = JSON.parse(dj) as { variants?: { patched?: { examples?: { input: string; outcome: string; reference: string }[]; oracle?: { name: string; agree: number; disagree: number } } } };
+        const v = d.variants?.patched;
+        if (v?.oracle) o.push(`agrees with ${cleanText(v.oracle.name)} on ${v.oracle.agree} of ${v.oracle.agree + v.oracle.disagree} inputs`);
+        for (const e of v?.examples ?? []) o.push(`  differs on ${short(e.input, 160)}: patched ${short(e.outcome, 120)}, reference ${short(e.reference, 120)}`);
+      } catch {
+        o.push('(differential.json is not readable)');
+      }
+    }
+  } else o.push('(this task declares no differential check, or it did not run)');
 
   h('Agent tests');
   const at = r.agentTests;

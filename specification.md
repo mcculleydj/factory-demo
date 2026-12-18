@@ -26,6 +26,7 @@ src/
   redact.ts         # secret registry + streaming redactor
   evidence.ts       # the only code that writes under results/ (goes through redact.ts)
   grade.ts          # container grading
+  differential.ts   # optional per-task differential check (information only), pilot differential
   tests-eval.ts     # F2P/P2P derivation + result-format parsers (junit, json)
   outcome.ts        # single classification function (precedence below)
   signals.ts        # objective risk signals
@@ -121,7 +122,7 @@ flowchart LR
 ## Evidence bundle and UX
 ```
 results/<suite-run>/<task>/<agent>/attempt-<n>/
-  result.json   agent.patch   agent.tests.patch (when the agent touched test files; never graded)   reference.patch   ticket.md
+  result.json   differential.json (when the task declares a check)   agent.patch   agent.tests.patch (when the agent touched test files; never graded)   reference.patch   ticket.md
   transcript.jsonl   proxy.log   tests/{regression,target}.json + logs
 ```
 - `result.json` is schema-versioned: outcome and ordered `reasons` with evidence paths; target x/y and regression a/b with failing test IDs; pinned model vs all models seen (role, tokens, credits) and main-loop proof state; agent time and grading time as separate figures; whether the agent wrote tests (`riskSignals.agentWroteTests`, with `agentTests` listing added, appended, edited and deleted test files); flags; contamination evidence; `parity` (capabilities, flags used, CLI versions); reproduction info (image tag, tree hash, harness version, task lock hash); objective risk signals; optional `humanBaseline`; reserved optional `review`.
@@ -130,6 +131,14 @@ results/<suite-run>/<task>/<agent>/attempt-<n>/
 - `summary.md` and the terminal table, per task and agent: verdict, F2P x/y, P2P a/b, agent time and grading time (separate columns, no combined headline), model calls and tokens per run (`unreported` when the agent's CLI reported none, never 0; `>=` when only some models reported), whether the agent wrote tests, cost, models used, files changed vs reference, flags. Separate counts for pass, fail, invalid and harness_error. Per-agent totals, a list of invalid and harness runs with causes, and a task eligibility table.
 - `pilot show <run>` (last, droppable): plain-text drill-down of the ticket, agent diff vs reference diff, test table, time, calls and token figures, whether the agent wrote tests, cost and model table, agent action timeline, flags.
 - `PASS` means "passes the team's tests", not "mergeable". No LLM judge in v1.
+
+## Differential check (information only)
+- A task may declare an extra check in `differential.json` next to `task.json`: `description`, `command`, `dir` (default `differential`, copied flat to `/opt/pilot-diff`), `seed` (default 13), `timeoutSec`, `examples`, and optionally `oracle` (the name of an independent implementation such as `tomllib`). The file and its directory are deliberately outside the task hash, so adding a check does not invalidate `task.lock.json`.
+- Contract, language-neutral: the command runs in `/work` in a fresh container from the validated task image with **no network**, with the variant's patch applied and `PILOT_DIFF_SEED` set. It prints JSON lines `{"input": string, "outcome": string, "oracle"?: string, "detail"?: string}` to stdout, one per generated input, deterministic for a given seed. `oracle` is what the independent implementation did with the same input, in the same vocabulary as `outcome`. `detail` is shown in examples and never compared. Duplicate inputs, a bad shape, no lines, a non-zero exit, a timeout or output past the capture limit make the check a `check_error`.
+- The harness runs the check with the reference fix (`reference.patch`) and then with each variant (the base code, an agent's patch) and diffs outcomes by input. Per variant it records the number of inputs, the number that differ from the reference, the shortest few differing inputs, and, when oracle lines exist, agreement of the variant with the oracle (the reference fix's own agreement is recorded too).
+- It is reported as `differs from reference` (or `same as reference`, or `check error`) in `result.json` (`differential`), `differential.json`, the terminal table and `summary.md` (an extra column, shown only when some run has a check), and `pilot show`. It is never a `fail`: it is not an input to `classify`, adds no flag, and changes no verdict, count, pass rate or grade. A run whose check errors is graded exactly as without a check. It runs after grading, on the sanitized patch that was graded, and only for runs that produced one.
+- `pilot differential <task.json> --out DIR [--results DIR]` applies the same check to the base code, the reference fix and every saved `agent.patch` for that task under the results root, without running any agent, and writes `<task>.differential.{json,md}` to `DIR` (which must not be under `results/`).
+- Limits: a check is only as good as its generator and covers only the inputs it generates; agreement with the reference fix is not correctness, and the reference fix is not always the spec (the oracle lines show where it is not). A check added after runs exist must be noted in the task's files so earlier and later results are not confused.
 
 ## Verifying agents before spending credits
 - Level 1 (real CLI, free): every adapter flag appears in the CLI's `--help`; `droid exec --list-tools` with our flags matches the capability spec (works offline with a dummy key); CLI versions pinned. Claude's init event lists its real tool set. Droid's init event lists all registered tools (98 in 1.35.0) and is not evidence of the offered set.

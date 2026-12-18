@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "description": "Generated TOML documents (tables, dotted keys, arrays of tables, inline tables, out-of-order headers): does tomlkit accept them, load the same data as tomllib, and dump the original text back",
+  "dir": "differential",
+  "command": "PYTHONPATH=/work python /opt/pilot-diff/check.py",
+  "timeoutSec": 600,
+  "seed": 13,
+  "examples": 5,
+  "oracle": "tomllib"
+}

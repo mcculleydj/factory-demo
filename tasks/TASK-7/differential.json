@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "description": "Generated middleware scenarios (handler kind x sequence of response-body reads, c.header/c.status/c.redirect calls and response replacement after await next()): final status, headers and body, or the thrown error",
+  "dir": "differential",
+  "command": "sh /opt/pilot-diff/run.sh",
+  "timeoutSec": 600,
+  "seed": 13,
+  "examples": 5
+}
