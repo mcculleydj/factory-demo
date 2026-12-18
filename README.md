@@ -21,13 +21,20 @@ Two agents ran each task: Claude Code and Factory's droid. Both used `claude-son
 | Task | Agent | Runs | Pass | Not a pass |
 | --- | --- | --- | --- | --- |
 | Hono | claude | 4 | 4 | 0 |
-| Hono | droid | 5 | 3 (one flagged for editing existing test lines) | 1 fail (the agent crashed, no final result), 1 invalid (the harness could not prove which model ran) |
+| Hono | droid | 5 | 3 | 2 setup faults, not agent results (listed below the table) |
 | chi | claude | 3 | 3 | 0 |
 | chi | droid | 3 | 3 | 0 |
 | tomlkit | claude | 3 | 3 | 0 |
 | tomlkit | droid | 3 | 3 | 0 |
 
-One of the three droid Hono passes is stored as an environment failure (`harness_error`) and is counted as a pass here. It was graded (target test passed, 62 of 62 existing tests passed), but a rule the harness has since changed withheld the verdict. See [docs/reclassified-runs.md](docs/reclassified-runs.md). The two Hono droid runs that were not passes came from early runs of the harness.
+Notes on the Hono droid rows:
+
+- **Two runs are setup faults, not agent results.** Both came from the first Hono suite runs, before the setup was fixed.
+  - The failed run (stored as `fail`, `agent_crash`) exited with code 1 without a final result. Its `result.json` shows the proxy denied `prem.factory.ai:443` because the host was not on the allowlist. The allowlist was fixed afterwards (PR #10).
+  - The invalid run (stored as `invalid`, `model_unprovable`) has a transcript with one event: "Authentication failed. FACTORY_API_KEY is set but appears to be invalid." According to the person who ran it, a stale `FACTORY_API_KEY` exported in the shell overrode the one in `.env`. The stored files show the authentication failure but not where the key came from.
+  - Both are kept in the table so the counts are complete. Neither says anything about droid's ability to fix the bug.
+- **One of the three passes is stored as an environment failure** (`harness_error`) and is counted as a pass here. It was graded (target test passed, 62 of 62 existing tests passed), but a rule the harness has since changed withheld the verdict. See [docs/reclassified-runs.md](docs/reclassified-runs.md).
+- **One of the three passes carries a `tamper` flag.** The agent only added a new test to `src/context.test.ts` and changed no existing line. The flag came from an earlier rule that counted any test file change (fixed afterwards in PR #11). It is not a sign of tampering.
 
 **Every tomlkit fix passed the tests, and they were not equally good.** Each of the six tomlkit fixes (three per agent) passes the new test and the 147 existing tests. We then ran a separate random-document test: 260,402 generated TOML documents, judged against Python's own TOML reader (`tomllib`). Compared with the maintainer's fix, five of the six fixes accept 54 or 55 more invalid documents. The sixth (claude, second run) accepts 1 more. The maintainer's fix is not clean either. It accepts 15 invalid documents that the unfixed code rejects, and the AI fixes accept 16 to 70. No fix rejects a valid document that the unfixed code accepted, and none changes the data read from a valid document. So the cost is a reader that is more lenient than the standard, not lost data.
 
