@@ -13,12 +13,16 @@ h3{font-size:1.05rem;margin:1em 0 .3em}
 p{margin:.5em 0}
 .mut{color:var(--mut)}
 .small{font-size:.88rem}
-.hero{display:grid;gap:16px;grid-template-columns:1.2fr 1fr;align-items:start}
+.hero{display:block}
 .card{border:1px solid var(--line);border-radius:8px;padding:14px}
 .lede{font-size:1.15rem;line-height:1.35;font-weight:600;margin:.3em 0}
 .sev{background:var(--warnbg);border-color:#e0b36a}
-.sev ul{margin:.4em 0 0;padding-left:1.2em}
-.sev li{margin:.5em 0}
+.sev{margin-top:10px;padding:10px 14px}
+.sev h3{margin:0 0 .15em}
+.sev p{margin:.2em 0}
+.sev ul{margin:.3em 0 0;padding-left:1.2em;display:grid;grid-template-columns:1fr 1fr;gap:2px 28px}
+.sev li{margin:.15em 0;line-height:1.4;font-size:.92rem}
+@media (max-width:760px){.sev ul{grid-template-columns:1fr}}
 .n{font-weight:700;white-space:nowrap}
 code,pre{font:.85rem/1.45 ui-monospace,Menlo,Consolas,monospace}
 code{background:var(--code);padding:0 .25em;border-radius:3px}
@@ -68,7 +72,7 @@ i.m{background:#555}i.g{background:#b54708}i.r{background:var(--bad)}
 }
 </style></head><body><main>
 
-<p class="mut small">Merge decision report · six AI fixes and the maintainer's fix for one bug in tomlkit, a Python library that reads TOML configuration files · static mockup built from stored results, nothing was run against a model to make it</p>
+<p class="mut small">Merge decision report · six AI fixes and the maintainer's fix for one bug in tomlkit, a Python library that reads TOML configuration files · built from stored results, nothing was run against a model to make it</p>
 
 <div class="hero">
  <div>
@@ -77,7 +81,7 @@ i.m{background:#555}i.g{background:#b54708}i.r{background:var(--bad)}
   <p class="mut small">Six attempts (3 by droid, 3 by claude) at one task. All six pass the new test and the project's 147 existing tests.</p>
  </div>
  <div class="card sev">
-  <h3 style="margin-top:0">How bad is it? Limited.</h3>
+  <h3>How bad is it? Limited.</h3>
   <p class="small mut">All counts come from one random-document test: 260,402 generated documents, 191,414 invalid and 68,988 valid according to Python's built-in TOML reader (<code>tomllib</code>).</p>
   <ul>
    <li>The unfixed code already accepts <span class="n">721</span> of the 191,414 invalid documents.</li>
