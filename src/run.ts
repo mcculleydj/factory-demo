@@ -339,6 +339,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
       contamination,
       network: { denied: denied.map((d) => ({ target: d.target, reason: d.reason })), attachedNetworks: attached },
       permissionDenials: observation?.permissionDenials ?? [],
+      rejectedToolCalls: observation?.rejectedToolCalls ?? [],
       tamper: testChanges.tamper,
       agentTests: { added: testChanges.added, appended: testChanges.appended, edited: testChanges.edited, deleted: testChanges.deleted },
       preflight: { ok: checks.length > 0 && checks.every((c) => c.ok), failed: checks.filter((c) => !c.ok).map((c) => c.name) },

@@ -20,6 +20,12 @@ export interface ToolEvent {
   isError?: boolean;
 }
 
+/** A tool call the CLI refused to run because its arguments were malformed. Agent behavior, not a permission problem. */
+export interface RejectedToolCall {
+  tool: string;
+  message: string;
+}
+
 export interface PermissionDenial {
   tool: string;
   /** True when the tool is one the capability spec grants. A denial of such a tool is a harness problem. */
@@ -40,6 +46,8 @@ export interface Observation {
   };
   toolEvents: ToolEvent[];
   permissionDenials: PermissionDenial[];
+  /** Calls the CLI rejected for invalid arguments. They are not in permissionDenials and never stop grading. */
+  rejectedToolCalls?: RejectedToolCall[];
   serverToolUse: { webSearch: number; webFetch: number };
   completed: boolean;
   /**

@@ -45,6 +45,7 @@ export const ResultView = z
     agent: z.object({ adapter: z.string() }).partial().optional(),
     humanBaseline: z.unknown().optional(),
     claim: z.string().nullable().optional(),
+    rejectedToolCalls: z.array(z.object({ tool: z.string(), message: z.string() })).default([]),
     differential: z.object({ status: z.string(), inputs: z.number(), differing: z.number(), error: z.string() }).partial().nullable().optional(),
   })
   .passthrough();
@@ -433,6 +434,10 @@ export function renderShow(runDir: string): string {
   o.push(`Run: ${cleanText(rel.join('/'))}`, `Verdict: ${r.outcome}${r.reason ? ` (${cleanText(r.reason)})` : ''}`);
   for (const x of r.reasons) o.push(`  - ${cleanText(x)}`);
   if (r.gradedAt) o.push(`Graded at ${cleanText(r.gradedAt)}; would have passed: ${String(r.wouldHavePassed)} (never counted as a pass)`);
+  if (r.rejectedToolCalls.length > 0) {
+    o.push(`Tool calls the CLI rejected for invalid arguments (agent behavior, not a permission denial; grading went ahead): ${r.rejectedToolCalls.length}`);
+    for (const x of r.rejectedToolCalls) o.push(`  - ${cleanText(x.tool)}: ${short(x.message, 160)}`);
+  }
   if (r.claim) o.push(`Agent's claim (recorded, never graded): ${short(r.claim, 300)}`);
 
   h('Ticket');

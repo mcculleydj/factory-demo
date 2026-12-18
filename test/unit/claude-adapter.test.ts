@@ -123,3 +123,17 @@ describe('claude adapter: server tool use and out-of-spec denials', () => {
     expect(o.permissionDenials).toEqual([{ tool: 'WebFetch', inSpec: false }]);
   });
 });
+
+describe('claude adapter: invalid-input tool errors', () => {
+  it('a tool result that is an input-validation error is not a permission denial', () => {
+    const lines = [
+      JSON.stringify({ type: 'system', subtype: 'init', model: 'm' }),
+      JSON.stringify({ type: 'assistant', parent_tool_use_id: null, message: { model: 'm', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: '<tool_use_error>InputValidationError: file_path is required</tool_use_error>' }] } }),
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', permission_denials: [], modelUsage: { m: { inputTokens: 1, outputTokens: 1, costUSD: 0 } } }),
+    ].join('\n');
+    const o = new ClaudeAdapter().parseEvents(lines, '', { code: 0, timedOut: false });
+    expect(o.permissionDenials).toEqual([]);
+    expect(o.toolEvents[0]!.isError).toBe(true);
+  });
+});

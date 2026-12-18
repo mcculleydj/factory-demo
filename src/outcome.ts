@@ -143,6 +143,7 @@ export function computeFlags(i: FlagInput): string[] {
   if (i.coarseGrading) f.add('coarse_grading');
   if (i.flakyExcluded.length > 0) f.add('flaky_excluded');
   if (i.observation?.permissionDenials.some((d) => !d.inSpec)) f.add('permission_denied_out_of_spec');
+  if ((i.observation?.rejectedToolCalls?.length ?? 0) > 0) f.add('tool_calls_rejected');
   if (i.proof === 'partial') f.add('model_proof_partial');
   if (i.patchRedacted) f.add('patch_redacted');
   if (i.secretInOutput) f.add('secret_in_output');
