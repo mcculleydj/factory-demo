@@ -26,7 +26,7 @@ Each suite run also gets `index.json` and `summary.md`. The summary has a verdic
 
 A tool call the CLI rejects for malformed arguments (for example arguments that are not valid JSON, droid: "Tool call rejected, nothing was run") is not a permission denial. It is recorded as agent behavior (`rejectedToolCalls` in `result.json`, flag `tool_calls_rejected`, a line in `show`) and the run is graded normally. A real denial of an in-spec tool is still a `harness_error` (`agent_permissions`).
 
-**This rule changed after the first results were seen.** Before it, droid's `refused` counter alone decided, so one malformed Read call made a run a `harness_error`. Stored `result.json` files from earlier suite runs were not rewritten. Exactly one stored run is classified differently by the new rule: `20261218-015229-dxsd/TASK-7/droid/attempt-1` (still recorded as `harness_error`, never graded).
+**This rule changed after the first results were seen.** Before it, droid's `refused` counter alone decided, so one malformed Read call made a run a `harness_error`. Stored `result.json` files from earlier suite runs were not rewritten. Exactly one stored run is classified differently by the new rule: `20261218-015229-dxsd/TASK-7/droid/attempt-1` (still recorded as `harness_error`). That run was graded (target pass, regression 62/62); the classifier withheld the verdict. Its re-classification and an offline re-grade of its stored patch (same result) are in `docs/reclassified-runs.md`.
 
 `--agent ID` runs only that agent. Its smoke pass is still required, other agents' are not, and the summary and index list only that agent. A single attempt is anecdotal: use `--repeats`. With several agents and repeats, attempts alternate between agents (A1, B1, A2, B2, ...).
 
