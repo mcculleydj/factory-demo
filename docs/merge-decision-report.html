@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Merge decision report: tomlkit fix for an out-of-order table bug</title>
+<style>
+:root{--fg:#1a1a1a;--mut:#595959;--bg:#fff;--line:#d0d0d0;--bad:#a8180f;--badbg:#fdecea;--ok:#0b6b3a;--okbg:#e7f5ec;--warn:#8a4a00;--warnbg:#fff3e0;--code:#f6f6f4}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);background:var(--bg);overflow-wrap:anywhere}
+main{max-width:1180px;margin:0 auto;padding:16px}
+h1{font-size:2rem;line-height:1.2;margin:.2em 0}
+h2{font-size:1.3rem;margin:2em 0 .4em;border-top:2px solid var(--fg);padding-top:.6em}
+h3{font-size:1.05rem;margin:1em 0 .3em}
+p{margin:.5em 0}
+.mut{color:var(--mut)}
+.small{font-size:.88rem}
+.hero{display:grid;gap:16px;grid-template-columns:1.2fr 1fr;align-items:start}
+.card{border:1px solid var(--line);border-radius:8px;padding:14px}
+.lede{font-size:1.15rem;line-height:1.35;font-weight:600;margin:.3em 0}
+.sev{background:var(--warnbg);border-color:#e0b36a}
+.sev ul{margin:.4em 0 0;padding-left:1.2em}
+.sev li{margin:.5em 0}
+.n{font-weight:700;white-space:nowrap}
+code,pre{font:.85rem/1.45 ui-monospace,Menlo,Consolas,monospace}
+code{background:var(--code);padding:0 .25em;border-radius:3px}
+pre{background:var(--code);margin:0;padding:10px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top;font-size:.9rem}
+thead th{background:#f0f0f0}
+td.ok{background:var(--okbg);color:var(--ok)}td.bad{background:var(--badbg);color:var(--bad)}td.warn{background:var(--warnbg);color:var(--warn)}td.nc{color:var(--mut);font-style:italic}td.n{color:var(--mut)}
+td.miss{background:#fff;color:var(--fg);outline:2px dashed var(--bad);outline-offset:-3px}
+td.ok,td.bad,td.warn,td.miss{font-weight:600}
+td[data-l^="Full"],td[data-l^="Standard"],td[data-l^="Human"],th[scope=row]{white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.85rem;margin:.6em 0;padding:0;list-style:none}
+.legend li{display:flex;gap:6px;align-items:baseline}
+.sw{display:inline-block;width:1.1em;height:.9em;border:1px solid var(--line);flex:none;transform:translateY(.12em)}
+.sw.ok{background:var(--okbg)}.sw.bad{background:var(--badbg)}.sw.warn{background:var(--warnbg)}.sw.miss{background:#fff;border:2px dashed var(--bad)}.sw.nc{background:#fff}
+.bar{display:grid;grid-template-columns:7.5em 1fr 3em;gap:8px;align-items:center;margin:4px 0;font-size:.9rem}
+.bt{background:#eee;height:14px;border-radius:3px;display:block}
+.bt i{display:block;height:100%;border-radius:3px}
+i.m{background:#555}i.g{background:#b54708}i.r{background:var(--bad)}
+.bv{font-weight:700;text-align:right}
+.cols{display:grid;grid-template-columns:minmax(0,1fr);gap:22px}
+.cols>div{min-width:0}
+.diff{border:1px solid var(--line);border-radius:6px;background:#fff}
+.diff{max-width:100%;overflow-x:auto}
+.diff pre{background:#fff;padding:8px;font-size:.8rem;white-space:pre;overflow-wrap:normal;word-break:normal;width:max-content;min-width:100%}
+.diff span{display:block}
+@media (max-width:820px){.diff pre{font-size:.72rem}}
+.diff .a{background:#e6f6ea}.diff .d{background:#fdecea}.diff .h{color:var(--mut);background:#f0f0f0}.diff .f{font-weight:700;background:#e8e8e8}
+.pin{display:inline-block;background:#1a1a1a;color:#fff;border-radius:10px;padding:0 .5em;font-size:.75rem;font-family:system-ui}
+.look{margin:.4em 0 0;padding-left:1.4em;font-size:.88rem}
+.look li{margin:.35em 0}
+.docs{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.docs pre{font-size:.82rem}
+.res{margin:.3em 0;font-size:.88rem}
+.res b{display:inline-block;min-width:6.5em}
+.rej{color:var(--ok);font-weight:700}.acc{color:var(--bad);font-weight:700}
+.key{border:1px solid var(--line);border-radius:6px;padding:8px 12px;background:#fafafa;font-size:.88rem}
+@media (max-width:900px){.hero,.docs{grid-template-columns:1fr}}
+@media (max-width:1240px){
+ table.stack thead{display:none}
+ table.stack,table.stack tbody,table.stack tr,table.stack th,table.stack td{display:block;width:100%}
+ table.stack tbody{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+ table.stack tr{border:1px solid var(--line);border-radius:6px;overflow:hidden}
+ table.stack th[scope=row]{background:#f0f0f0;font-size:1rem;border:0}
+ table.stack td{border:0;border-top:1px solid var(--line);white-space:normal}
+ table.stack td::before{content:attr(data-l);display:block;font-size:.75rem;font-weight:400;font-style:normal;color:var(--mut);text-transform:uppercase;letter-spacing:.03em}
+}
+</style></head><body><main>
+
+<p class="mut small">Merge decision report · six AI fixes and the maintainer's fix for one bug in tomlkit, a Python library that reads TOML configuration files · static mockup built from stored results, nothing was run against a model to make it</p>
+
+<div class="hero">
+ <div>
+  <h1>Every fix passed the tests. They were not equally good.</h1>
+  <p class="lede">Five of the six AI fixes accept 54 or 55 invalid files that the maintainer's fix rejects. The sixth accepts 1. The tests did not show the difference.</p>
+  <p class="mut small">Six attempts (3 by droid, 3 by claude) at one task. All six pass the new test and the project's 147 existing tests.</p>
+ </div>
+ <div class="card sev">
+  <h3 style="margin-top:0">How bad is it? Limited.</h3>
+  <p class="small mut">All counts come from one random-document test: 260,402 generated documents, 191,414 invalid and 68,988 valid according to Python's built-in TOML reader (<code>tomllib</code>).</p>
+  <ul>
+   <li>The unfixed code already accepts <span class="n">721</span> of the 191,414 invalid documents.</li>
+   <li>The maintainer's fix accepts <span class="n">15</span> more. The AI fixes accept <span class="n">16 to 70</span> more. ("More" means more than the unfixed code.)</li>
+   <li>No fix rejects a valid document that the unfixed code accepted: <span class="n">0</span> of 68,988 valid documents, for every fix.</li>
+   <li>No fix changes the data read from a valid document: <span class="n">0</span> cases. Every fix also repairs valid documents the unfixed code wrongly rejected.</li>
+  </ul>
+  <p class="small mut">So the risk is a reader that is somewhat more lenient than the standard, not lost or corrupted data.</p>
+ </div>
+</div>
+
+<div class="key" style="margin-top:14px"><b>Key.</b> "droid run 1, 2, 3" and "claude run 1, 2, 3" are three separate attempts by each AI agent, in the order they were run. "Maintainer fix" is the human fix the project shipped. "Unfixed code" is the library before any fix. "Invalid" means the file breaks the TOML rules.</div>
+
+<h2>1. Evidence ladder: what each check showed</h2>
+<p>Each column is one kind of check, from the cheapest to the most thorough.</p>
+<ul class="legend">
+ <li><span class="sw ok"></span>Green: passed, no problem found</li>
+ <li><span class="sw bad"></span>Red: the check found a real problem</li>
+ <li><span class="sw warn"></span>Amber: the check flagged something, but understates it or the problem is small</li>
+ <li><span class="sw miss"></span>Dashed: the check found nothing, but another check shows a problem</li>
+ <li><span class="sw nc"></span>Grey italic: not checked</li>
+</ul>
+<table class="stack"><thead><tr><th scope="col">Fix</th><th scope="col">Test for this bug</th><th scope="col">Existing tests (147)</th><th scope="col">Full test suite (1,481)</th><th scope="col">Standard TOML test files (680)</th><th scope="col">Built-in comparison with the maintainer</th><th scope="col">Independent random-document test: invalid documents newly accepted</th><th scope="col">Human review</th></tr></thead><tbody>
+<tr><th scope="row">Maintainer fix</th><td data-l="Test for this bug" class="n">is the source of the test</td><td data-l="Existing tests (147)" class="n">not run through this check</td><td data-l="Full test suite (1,481)" class="ok">1481/1481</td><td data-l="Standard TOML test files (680)" class="ok">680/680</td><td data-l="Built-in comparison with the maintainer" class="n">this is the reference</td><td data-l="Independent random-document test: invalid documents newly accepted" class="bad">+15 vs unfixed code</td><td data-l="Human review" class="nc">not checked</td></tr>
+<tr><th scope="row">droid run 1</th><td data-l="Test for this bug" class="ok">pass (1/1)</td><td data-l="Existing tests (147)" class="ok">pass (147/147)</td><td data-l="Full test suite (1,481)" class="ok">1481/1481</td><td data-l="Standard TOML test files (680)" class="ok">680/680</td><td data-l="Built-in comparison with the maintainer" class="warn">1 of 95,334 (from the earlier write-up; not stored with this run)</td><td data-l="Independent random-document test: invalid documents newly accepted" class="bad">+70 new vs unfixed code, +55 vs maintainer</td><td data-l="Human review" class="nc">not checked</td></tr>
+<tr><th scope="row">droid run 2</th><td data-l="Test for this bug" class="ok">pass (1/1)</td><td data-l="Existing tests (147)" class="ok">pass (147/147)</td><td data-l="Full test suite (1,481)" class="nc">not checked</td><td data-l="Standard TOML test files (680)" class="nc">not checked</td><td data-l="Built-in comparison with the maintainer" class="warn">1 of 95,334</td><td data-l="Independent random-document test: invalid documents newly accepted" class="bad">+59 new vs unfixed code, +54 vs maintainer</td><td data-l="Human review" class="nc">not checked</td></tr>
+<tr><th scope="row">droid run 3</th><td data-l="Test for this bug" class="ok">pass (1/1)</td><td data-l="Existing tests (147)" class="ok">pass (147/147)</td><td data-l="Full test suite (1,481)" class="nc">not checked</td><td data-l="Standard TOML test files (680)" class="nc">not checked</td><td data-l="Built-in comparison with the maintainer" class="warn">1 of 95,334</td><td data-l="Independent random-document test: invalid documents newly accepted" class="bad">+70 new vs unfixed code, +55 vs maintainer</td><td data-l="Human review" class="nc">not checked</td></tr>
+<tr><th scope="row">claude run 1</th><td data-l="Test for this bug" class="ok">pass (1/1)</td><td data-l="Existing tests (147)" class="ok">pass (147/147)</td><td data-l="Full test suite (1,481)" class="ok">1481/1481</td><td data-l="Standard TOML test files (680)" class="ok">680/680</td><td data-l="Built-in comparison with the maintainer" class="warn">1 of 95,334 (from the earlier write-up; not stored with this run)</td><td data-l="Independent random-document test: invalid documents newly accepted" class="bad">+70 new vs unfixed code, +55 vs maintainer</td><td data-l="Human review" class="nc">not checked</td></tr>
+<tr><th scope="row">claude run 2</th><td data-l="Test for this bug" class="ok">pass (1/1)</td><td data-l="Existing tests (147)" class="ok">pass (147/147)</td><td data-l="Full test suite (1,481)" class="nc">not checked</td><td data-l="Standard TOML test files (680)" class="nc">not checked</td><td data-l="Built-in comparison with the maintainer" class="miss">0 of 95,334 (found nothing; missed the 1 difference)</td><td data-l="Independent random-document test: invalid documents newly accepted" class="warn">+16 new vs unfixed code, +1 vs maintainer</td><td data-l="Human review" class="nc">not checked</td></tr>
+<tr><th scope="row">claude run 3</th><td data-l="Test for this bug" class="ok">pass (1/1)</td><td data-l="Existing tests (147)" class="ok">pass (147/147)</td><td data-l="Full test suite (1,481)" class="nc">not checked</td><td data-l="Standard TOML test files (680)" class="nc">not checked</td><td data-l="Built-in comparison with the maintainer" class="warn">1 of 95,334</td><td data-l="Independent random-document test: invalid documents newly accepted" class="bad">+70 new vs unfixed code, +55 vs maintainer</td><td data-l="Human review" class="nc">not checked</td></tr>
+</tbody></table>
+<ul class="small">
+ <li><b>Test for this bug, and the project's 147 existing tests:</b> these run on every fix. All six pass. The maintainer's fix did not go through this check; it is the source of the test.</li>
+ <li><b>Full test suite and standard TOML test files:</b> run by hand for the first attempt of each agent (droid run 1 and claude run 1), the unfixed code and the maintainer's fix. The four newer attempts were not run.</li>
+ <li><b>Built-in comparison:</b> runs each fix and the maintainer's fix on 95,334 generated documents and counts the documents where they behave differently. It found <b>1</b> for five of the six attempts and <b>0</b> for claude run 2. The independent test found 54 or 55 for those five, and 1 for claude run 2. So this check noticed about 1 in 55, and missed the one difference in claude run 2. The counts for droid run 1 and claude run 1 come from the earlier write-up of this check; they are not stored with those runs.</li>
+ <li><b>Independent random-document test:</b> 260,402 documents, judged against Python's built-in TOML reader. "vs maintainer" counts invalid documents the fix accepts and the maintainer's fix rejects. Droid run 2 accepts 54 such documents and also rejects 10 that the maintainer's fix accepts, so it is a different set, not a smaller one.</li>
+ <li><b>Human review:</b> no person reviewed any of these patches.</li>
+</ul>
+<h3>Invalid documents newly accepted, versus the unfixed code</h3>
+<div><div class="bar"><span class="bl">Maintainer fix</span><span class="bt"><i class="m" style="width:21%"></i></span><span class="bv">+15</span></div><div class="bar"><span class="bl">droid run 1</span><span class="bt"><i class="r" style="width:100%"></i></span><span class="bv">+70</span></div><div class="bar"><span class="bl">droid run 2</span><span class="bt"><i class="r" style="width:84%"></i></span><span class="bv">+59</span></div><div class="bar"><span class="bl">droid run 3</span><span class="bt"><i class="r" style="width:100%"></i></span><span class="bv">+70</span></div><div class="bar"><span class="bl">claude run 1</span><span class="bt"><i class="r" style="width:100%"></i></span><span class="bv">+70</span></div><div class="bar"><span class="bl">claude run 2</span><span class="bt"><i class="g" style="width:23%"></i></span><span class="bv">+16</span></div><div class="bar"><span class="bl">claude run 3</span><span class="bt"><i class="r" style="width:100%"></i></span><span class="bv">+70</span></div></div>
+<p class="small mut">The maintainer's fix is not clean either: it also newly accepts invalid documents. Claude run 2 is the closest to it, but it accepts 1 more than the maintainer's fix, so it is not clean. It also repairs slightly fewer valid documents: it still rejects 982 valid documents, against 980 for the maintainer's fix and 1013 for the unfixed code. None of those are new rejections.</p>
+
+<h2>2. One invalid document, run offline</h2>
+<p>A script ran these documents in the task's own container with no network, using Python 3.11. Document A was run on the unfixed code, the maintainer's fix, droid run 1, claude run 2 and <code>tomllib</code>. Document B was run on the unfixed code, the maintainer's fix and <code>tomllib</code>.</p>
+<div class="docs">
+ <div class="card">
+  <h3 style="margin-top:0">Document A: an AI fix accepts it, the maintainer's rejects it</h3>
+<pre>[a.b.c]
+[a.b]
+[a]
+b.d = 2</pre>
+  <p class="small">Table <code>a.b</code> is declared, then <code>b.d</code> adds a key to it from <code>[a]</code>. TOML forbids that.</p>
+  <p class="res"><b>tomllib</b> <span class="rej">rejects</span> ("Cannot redefine namespace")</p>
+  <p class="res"><b>unfixed code</b> <span class="rej">rejects</span></p>
+  <p class="res"><b>maintainer</b> <span class="rej">rejects</span> ("Redefinition of an existing table")</p>
+  <p class="res"><b>droid run 1</b> <span class="acc">accepts</span>. It reads as <code>{'a': {'b': {'c': {}, 'd': 2}}}</code> and writes the input back unchanged.</p>
+  <p class="res"><b>claude run 2</b> <span class="rej">rejects</span></p>
+  <p class="small mut">Droid runs 1 and 3 and claude runs 1 and 3 accept the same 55 documents in the random test (a script confirmed that the sets are identical), so Document A is accepted by all four. The script ran it directly on droid run 1 and claude run 2 only.</p>
+ </div>
+ <div class="card">
+  <h3 style="margin-top:0">Document B: the maintainer's fix accepts it too</h3>
+<pre>[a]
+b.c.d = 1
+[a.b.e]
+[b]
+[a.b.c]</pre>
+  <p class="small">This is the shortest of the 15 documents the maintainer's fix newly accepts.</p>
+  <p class="res"><b>tomllib</b> <span class="rej">rejects</span> ("Cannot declare ('a', 'b', 'c') twice")</p>
+  <p class="res"><b>unfixed code</b> <span class="rej">rejects</span></p>
+  <p class="res"><b>maintainer</b> <span class="acc">accepts</span></p>
+  <p class="small mut">Not run on the AI fixes in this check.</p>
+ </div>
+</div>
+
+<h2>3. Three fixes compared</h2>
+<p>First: the maintainer's fix. Second: droid run 1, a fix that accepts the extra documents. Third: claude run 2, the fix that came out nearly as strict. Only the code change is shown; the maintainer's added test is left out. Lines are not wrapped; on a very narrow screen a long line scrolls sideways inside its own panel, not the page. Numbered markers match the "where a reviewer should look" lists. An "implicit table" is a table that exists only as the parent of another table.</p>
+<div class="cols">
+ <div>
+  <h3>Maintainer's fix <span class="mut small">(+15 accepted)</span></h3>
+  <div class="diff"><pre><span class="f">tomlkit/container.py</span><span class="h">@@ -497,21 +497,26 @@</span><span class="c">                 continue</span><span class="c"> </span><span class="c">             if k in current.value._map:</span><span class="d">-                existing = current.value.item(k)</span><span class="d">-                if isinstance(existing, (Table, AoT)) != isinstance(v, (Table, AoT)):</span><span class="d">-                    raise KeyAlreadyPresent(k)</span><span class="d">-                if k.is_dotted() and not (</span><span class="d">-                    isinstance(existing, Table) and existing.is_super_table()</span><span class="d">-                ):</span><span class="d">-                    raise TOMLKitError(&quot;Redefinition of an existing table&quot;)</span><span class="d">-                if isinstance(existing, Table) and isinstance(v, Table):</span><span class="d">-                    if not existing.is_super_table() and not v.is_super_table(): <b class="pin">2</b></span><span class="d">-                        # Both sides are concrete `[table]` definitions of the</span><span class="d">-                        # same name; the table is declared twice.</span><span class="a">+                idx = current.value._map[k]</span><span class="a">+                indices = idx if isinstance(idx, tuple) else (idx,)</span><span class="a">+                for i in indices: <b class="pin">1</b></span><span class="a">+                    _, existing = current.value._body[i] <b class="pin">1</b></span><span class="a">+                    if isinstance(existing, (Table, AoT)) != isinstance(</span><span class="a">+                        v, (Table, AoT)</span><span class="a">+                    ):</span><span class="c">                         raise KeyAlreadyPresent(k)</span><span class="d">-                    # One side is still an implicit/super table, so a duplicate</span><span class="d">-                    # (if any) is nested deeper - keep checking the subtree.</span><span class="d">-                    self._validate_table_candidate(existing, v)</span><span class="a">+                    if k.is_dotted() and not (</span><span class="a">+                        isinstance(existing, Table) and existing.is_super_table()</span><span class="a">+                    ):</span><span class="a">+                        raise TOMLKitError(&quot;Redefinition of an existing table&quot;)</span><span class="a">+                    if isinstance(existing, Table) and isinstance(v, Table):</span><span class="a">+                        if not existing.is_super_table() and not v.is_super_table(): <b class="pin">2</b></span><span class="a">+                            # Both sides are concrete `[table]` definitions of the</span><span class="a">+                            # same name; the table is declared twice.</span><span class="a">+                            raise KeyAlreadyPresent(k)</span><span class="a">+                        # One side is still an implicit/super table, so a duplicate</span><span class="a">+                        # (if any) is nested deeper - keep checking the subtree.</span><span class="a">+                        self._validate_table_candidate(existing, v)</span><span class="c">                 continue</span><span class="c"> </span><span class="c">             if not k.is_dotted():</span><span class="c"></span></pre></div>
+  <h3 class="small">Where a reviewer should look</h3>
+  <ol class="look">
+   <li><span class="pin">1</span> It loops over every stored piece of the key and applies the original checks to each piece. A plain <code>[a.b]</code> piece still triggers the "redefinition" error.</li>
+   <li><span class="pin">2</span> The "declared twice" check is unchanged, now applied per piece.</li>
+  </ol>
+ </div>
+ <div>
+  <h3>Droid run 1 <span class="mut small">(+70 accepted, 55 over the maintainer)</span></h3>
+  <div class="diff"><pre><span class="f">tomlkit/container.py</span><span class="h">@@ -491,13 +491,47 @@</span><span class="c">             self._validate_out_of_order_table(key)</span><span class="c">         return self</span><span class="c"> </span><span class="a">+    @staticmethod</span><span class="a">+    def _merge_out_of_order_fragments( <b class="pin">1</b></span><span class="a">+        container: Container, idx: tuple[int, ...]</span><span class="a">+    ) -&gt; Table:</span><span class="a">+        &quot;&quot;&quot;Merge the dotted-key super-table fragments stored at ``idx``.</span><span class="a">+</span><span class="a">+        Used by :meth:`_validate_table_candidate` to get a stand-in for what</span><span class="a">+        an out-of-order key resolves to, without going through</span><span class="a">+        ``OutOfOrderTableProxy`` (which isn&#x27;t a ``Table`` and so can&#x27;t be</span><span class="a">+        recursed into). The merged table is only used for validation and is</span><span class="a">+        never attached to the document.</span><span class="a">+        &quot;&quot;&quot;</span><span class="a">+        merged = Table(Container(True), Trivia(), False, is_super_table=True) <b class="pin">2</b></span><span class="a">+        for i in idx:</span><span class="a">+            _, item = container._body[i]</span><span class="a">+            if isinstance(item, Table): <b class="pin">3</b></span><span class="a">+                for k, v in item.value.body:</span><span class="a">+                    merged.value.append(k, copy.deepcopy(v), validate=False) <b class="pin">4</b></span><span class="a">+        return merged</span><span class="a">+</span><span class="c">     def _validate_table_candidate(self, current: Table, candidate: Table) -&gt; None:</span><span class="c">         for k, v in candidate.value.body:</span><span class="c">             if k is None:</span><span class="c">                 continue</span><span class="c"> </span><span class="c">             if k in current.value._map:</span><span class="d">-                existing = current.value.item(k)</span><span class="a">+                existing_idx = current.value._map[k]</span><span class="a">+                if isinstance(existing_idx, tuple):</span><span class="a">+                    # ``k`` is itself stored out of order inside ``current``</span><span class="a">+                    # (e.g. produced by `b.c = 1` followed by `b.d = 2`,</span><span class="a">+                    # which keep separate dotted-key fragments for `b` rather</span><span class="a">+                    # than merging them in place). Every such fragment is a</span><span class="a">+                    # super table, so merge their bodies into a throwaway</span><span class="a">+                    # table that behaves like the &quot;existing&quot; value would once</span><span class="a">+                    # resolved, instead of comparing against the</span><span class="a">+                    # ``OutOfOrderTableProxy`` that ``.item()`` returns.</span><span class="a">+                    existing = self._merge_out_of_order_fragments(</span><span class="a">+                        current.value, existing_idx</span><span class="a">+                    )</span><span class="a">+                else:</span><span class="a">+                    existing = current.value.item(k)</span><span class="c">                 if isinstance(existing, (Table, AoT)) != isinstance(v, (Table, AoT)):</span><span class="c">                     raise KeyAlreadyPresent(k)</span><span class="c">                 if k.is_dotted() and not (</span><span class="c"></span></pre></div>
+  <h3 class="small">Where a reviewer should look</h3>
+  <ol class="look">
+   <li><span class="pin">1</span> A new helper merges all pieces of a key into one stand-in table.</li>
+   <li><span class="pin">2</span> The stand-in is always marked implicit. An explicit <code>[a.b]</code> piece loses that fact, so the later checks no longer see a declared table. This matches the documents accepted above.</li>
+   <li><span class="pin">3</span> Pieces that are not plain tables (for example arrays of tables) are skipped without comment.</li>
+   <li><span class="pin">4</span> Copies are added with checking turned off.</li>
+  </ol>
+ </div>
+ <div>
+  <h3>Claude run 2 <span class="mut small">(+16 accepted, 1 over the maintainer)</span></h3>
+  <div class="diff"><pre><span class="f">tomlkit/container.py</span><span class="h">@@ -498,6 +498,26 @@</span><span class="c"> </span><span class="c">             if k in current.value._map:</span><span class="c">                 existing = current.value.item(k)</span><span class="a">+                if isinstance(existing, OutOfOrderTableProxy): <b class="pin">1</b></span><span class="a">+                    # `k` has already been split across out-of-order body</span><span class="a">+                    # entries elsewhere in `current`. Any genuine conflict <b class="pin">2</b></span><span class="a">+                    # between those fragments was already raised when they</span><span class="a">+                    # were merged, so the merged state is a super table that</span><span class="a">+                    # candidate&#x27;s subtree can still be validated against.</span><span class="a">+                    if not isinstance(v, Table):</span><span class="a">+                        raise KeyAlreadyPresent(k)</span><span class="a">+                    if k.is_dotted(): <b class="pin">4</b></span><span class="a">+                        raise TOMLKitError(&quot;Redefinition of an existing table&quot;)</span><span class="a">+                    self._validate_table_candidate(</span><span class="a">+                        Table(</span><span class="a">+                            existing._internal_container,</span><span class="a">+                            Trivia(),</span><span class="a">+                            False,</span><span class="a">+                            is_super_table=True, <b class="pin">3</b></span><span class="a">+                        ),</span><span class="a">+                        v,</span><span class="a">+                    )</span><span class="a">+                    continue</span><span class="c">                 if isinstance(existing, (Table, AoT)) != isinstance(v, (Table, AoT)):</span><span class="c">                     raise KeyAlreadyPresent(k)</span><span class="c">                 if k.is_dotted() and not (</span><span class="c"></span></pre></div>
+  <h3 class="small">Where a reviewer should look</h3>
+  <ol class="look">
+   <li><span class="pin">1</span> A special case for a key that is already split into pieces.</li>
+   <li><span class="pin">2</span> The comment says any real conflict among the pieces was already caught. That is an assumption to test.</li>
+   <li><span class="pin">3</span> It also wraps the pieces as an implicit table, the same idea as droid run 1, but the checks around it differ.</li>
+   <li><span class="pin">4</span> Dotted keys and non-table values are rejected up front.</li>
+  </ol>
+ </div>
+</div>
+<p class="small mut">Which fix is stricter is a finding of the random-document test, not something visible by reading the code. The pointers come from a reviewing agent reading the diffs; no person has reviewed them, and they are not a verdict.</p>
+
+<h2>4. Time, calls, tokens and cost</h2>
+<p class="small">Each value is in the unit the tool reported. Droid reports credits. Claude reports a dollar figure the command-line tool estimated. Do not compare credits with dollars. Time is shown only for the first attempt of each agent; the other four ran on a busy machine. "Unreported" means the tool did not report it.</p>
+<table class="stack"><thead><tr><th>Attempt</th><th>Agent time</th><th>Model calls</th><th>Tokens in / out</th><th>Cost</th></tr></thead><tbody>
+<tr><th scope="row">droid run 1</th><td data-l="Agent time">4 min 17 s</td><td data-l="Model calls">32</td><td data-l="Tokens in / out">63 / 18,634</td><td data-l="Cost">181,141 credits</td></tr><tr><th scope="row">droid run 2</th><td data-l="Agent time">not shown</td><td data-l="Model calls">52</td><td data-l="Tokens in / out">103 / 34,169</td><td data-l="Cost">367,431 credits</td></tr><tr><th scope="row">droid run 3</th><td data-l="Agent time">not shown</td><td data-l="Model calls">28</td><td data-l="Tokens in / out">55 / 25,296</td><td data-l="Cost">217,613 credits</td></tr><tr><th scope="row">claude run 1</th><td data-l="Agent time">2 min 45 s</td><td data-l="Model calls">unreported</td><td data-l="Tokens in / out">72 / 16,518</td><td data-l="Cost">$0.50 (CLI estimate)</td></tr><tr><th scope="row">claude run 2</th><td data-l="Agent time">not shown</td><td data-l="Model calls">unreported</td><td data-l="Tokens in / out">48 / 15,520</td><td data-l="Cost">$0.41 (CLI estimate)</td></tr><tr><th scope="row">claude run 3</th><td data-l="Agent time">not shown</td><td data-l="Model calls">unreported</td><td data-l="Tokens in / out">66 / 23,823</td><td data-l="Cost">$0.63 (CLI estimate)</td></tr></tbody></table>
+<p class="small mut">"Tokens in" excludes cached input, which is why the numbers are small. Cached token counts are not in the stored files, so they are not shown.</p>
+
+<h2>5. What this does not show</h2>
+<ul>
+ <li><b>It cannot rank the agents.</b> Three runs each are too few. Droid accepted the extra 54 or 55 invalid documents in 3 of 3 runs, so its real rate could be anywhere from 29% to 100%. Claude did in 2 of 3 runs, so anywhere from 9% to 99%. Those ranges overlap almost completely (95% confidence intervals). Claude run 2 also accepts 1, so no AI fix here is clean. Passing the tests that run on every fix: 6 of 6, so the real rate could be 54% to 100%.</li>
+ <li><b>One task.</b> One bug in one project.</li>
+ <li><b>The random documents are narrow.</b> They are assembled randomly from a short list of table headers and keys, and the list was aimed at this bug. One random selection was used. The counts (55, 70 and so on) are counts of documents in this set, not rates for real files.</li>
+ <li><b>The referee is Python's <code>tomllib</code>.</b> It follows TOML 1.0. The project's tests use TOML 1.1 files. The table rules involved are the same in both as far as is known, but not every case was checked.</li>
+ <li><b>Four of the six fixes were not run on the full test suite or the standard TOML test files.</b> Only the first attempts were.</li>
+ <li><b>The built-in comparison is weak.</b> It found about 1 difference for every 55 the independent test found, and none where the independent test found 1. Its generator was enlarged after a first version found nothing.</li>
+ <li><b>No human review.</b> Whether a maintainer would accept these patches is not known.</li>
+ <li><b>The random test has limits too.</b> It only reaches the shapes it can build. "The tests did not show the difference" refers to the tests that run on every fix. A bigger random test or a human reviewer might see more.</li>
+ <li><b>The unfixed code is already lenient.</b> The extra acceptances come on top of the 721 invalid documents it already accepted.</li>
+ <li>Separately, the unfixed code already reorders sections in some valid files when saving them. No fix changes that.</li>
+</ul>
+</main></body></html>
