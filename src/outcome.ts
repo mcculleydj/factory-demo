@@ -59,8 +59,8 @@ function gradeReasons(g: GradeSummary): FailReason[] {
   if (g.badPatch) r.push('bad_patch');
   if (!g.noChanges && !g.badPatch) {
     if (!g.target.passed) r.push('target_failed');
-    if (g.regression.failing.length > 0) r.push('regression');
     if (g.regression.missing.length > 0) r.push('regression_missing');
+    if (g.regression.failing.length > 0) r.push('regression');
   }
   return r;
 }
