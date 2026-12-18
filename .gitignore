@@ -2,3 +2,4 @@
 results/
 node_modules
 dist/
+.factory/readiness-report.json

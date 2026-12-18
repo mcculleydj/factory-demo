@@ -1,0 +1,15 @@
+{
+  "PreToolUse": [
+    {
+      "matcher": "Execute",
+      "commandRegex": "\\bgit\\b",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "node \"$(git rev-parse --show-toplevel)/.factory/hooks/guard-git.mjs\"",
+          "timeout": 10
+        }
+      ]
+    }
+  ]
+}
