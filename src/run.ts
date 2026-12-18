@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AgentAdapter, Capabilities, Observation } from './agents/types.js';
 import type { AgentConfig, LoadedTask, TaskLock } from './config/schema.js';
 import { Container } from './container.js';
+import { loadDifferential, runDifferential, type DifferentialReport, type VariantReport } from './differential.js';
 import { detectContamination, webAttemptSignals, type ContaminationEvidence, type ProxyEntry } from './contamination.js';
 import { checkEnvPolicy, type RunMode } from './env-policy.js';
 import { HarnessError } from './errors.js';
@@ -45,6 +46,8 @@ export interface RunRequest {
     proxyImage?: string;
     agentImage?: string;
     deniedHosts?: string[];
+    /** Test only: do not run the task's differential check. */
+    skipDifferential?: boolean;
   };
 }
 
@@ -247,6 +250,21 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
     for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });
   }
 
+  // Information only. Runs after grading in its own containers; nothing below reads it except the evidence writer.
+  let differential: DifferentialReport | null = null;
+  let differentialResult: VariantReport | null = null;
+  if (!harnessFailure && patchText && referencePatch && !req.hooks?.skipDifferential) {
+    try {
+      const d = loadDifferential(t);
+      if (d) {
+        differential = await runDifferential({ task: t, differential: d, imageTag: req.imageTag, runId: id, referencePatch, variants: [{ id: 'patched', patch: patchText }] });
+        differentialResult = differential.variants.patched ?? null;
+      }
+    } catch (e) {
+      differentialResult = { status: 'check_error', error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
   const observation = stdout || stderr || agentExit !== null ? req.adapter.parseEvents(stdout, stderr, { code: agentExit, timedOut }) : null;
   const allowed = spec?.allowedHosts ?? [];
   const contamination: ContaminationEvidence[] = harnessFailure
@@ -275,6 +293,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
     if (patchRedacted) secretInOutput = true;
   }
   if (agentTestsPatch) writer.writeText('agent.tests.patch', agentTestsPatch);
+  if (differential) writer.writeJson('differential.json', differential);
   writer.writeText('proxy.log', proxyLogText(proxyEntries));
   if (gradeResult) {
     writer.writeJson('tests/regression.json', { ...gradeResult.regression, logs: undefined });
@@ -335,6 +354,7 @@ export async function runOnce(req: RunRequest): Promise<RunOutcome> {
       reproduction: { imageTag: req.imageTag, baseTree: req.lock.baseTree, harnessVersion: HARNESS_VERSION, taskHash: t.hash },
       humanBaseline: cfg.humanBaseline ?? null,
       review: null,
+      differential: differentialResult,
     };
   };
   writer.writeJson('result.json', buildResult(false));

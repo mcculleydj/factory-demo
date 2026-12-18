@@ -227,7 +227,7 @@ export async function runDifferential(i: DifferentialInput): Promise<Differentia
 }
 
 /** One-cell summary for tables: never uses the word fail. */
-export function summarizeVariant(v: VariantReport | undefined | null): string {
+export function summarizeVariant(v: { status?: string; inputs?: number; differing?: number } | undefined | null): string {
   if (!v) return '-';
   if (v.status === 'check_error') return 'check error';
   return v.differing === 0 ? `same as reference (${v.inputs} inputs)` : `differs from reference (${v.differing}/${v.inputs} inputs)`;
@@ -262,7 +262,7 @@ export function collectSavedPatches(resultsRoot: string, taskId: string): SavedP
 const esc = (s: string): string => s.replace(/\|/g, '\\|').replace(/\r?\n/g, '\\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '?');
 
 export function renderDifferentialMarkdown(taskId: string, rep: DifferentialReport, labels: Record<string, string> = {}): string {
-  const o: string[] = [`## ${taskId}`, '', rep.description, '', `Seed ${rep.seed}. "Differs from reference" is information only; it is not a pass or fail.`, ''];
+  const o: string[] = [`## ${taskId}`, '', rep.description, '', `Seed ${rep.seed}. "Differs from reference" is information about behavior. It does not change any verdict.`, ''];
   const hasOracle = rep.oracle !== null;
   o.push(`| Variant | Inputs | Differs from reference | ${hasOracle ? `Agrees with ${rep.oracle} | ` : ''}Check |`);
   o.push(`|---|---|---|${hasOracle ? '---|' : ''}---|`);
