@@ -23,7 +23,10 @@ import tomllib
 import tomlkit
 
 SEED = int(os.environ.get("PILOT_DIFF_SEED", "13"))
-RANDOM_DOCS = 12000
+# Was 12000 in the first version, which found no difference between the agents' patches and the reference fix.
+# Raised after that result was known and after reading the TASK-12 finding (only the sample size changed, not the
+# grammar), because rare shapes need many samples. Not independent of that knowledge.
+RANDOM_DOCS = 100000
 
 KEYS = ["a", "b", "c"]
 
