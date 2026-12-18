@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -32,6 +34,22 @@ describe('guard-git hook', () => {
     'npm test',
     'ls results',
   ])('allows %s', (cmd) => expect(run(cmd)).toBe(0));
+
+  it('still blocks when the script path contains a space', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'guard hook '));
+    try {
+      const dir = path.join(root, 'my repo');
+      mkdirSync(dir);
+      const copy = path.join(dir, 'guard-git.mjs');
+      copyFileSync(script, copy);
+      const exec = (command: string) =>
+        spawnSync(process.execPath, [copy], { input: JSON.stringify({ tool_input: { command } }) }).status;
+      expect(exec('git add -f results/x')).toBe(2);
+      expect(exec('git status')).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it('allows malformed input', () => {
     expect(spawnSync(process.execPath, [script], { input: 'not json' }).status).toBe(0);

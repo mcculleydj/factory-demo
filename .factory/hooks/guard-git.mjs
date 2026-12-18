@@ -2,7 +2,8 @@
 // PreToolUse hook for Execute. Blocks git commands that stage results/ or .env files,
 // or that force-add anything. It guards against mistakes; .gitignore is the real protection.
 // Exit 2 blocks the call and shows stderr to the agent. Any other outcome allows it.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const SAFE_ENV_SUFFIX = /\.(example|sample|template)$/;
 
@@ -28,7 +29,7 @@ export function check(command) {
   return null;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   let command = '';
   try {
     command = JSON.parse(readFileSync(0, 'utf8'))?.tool_input?.command ?? '';
