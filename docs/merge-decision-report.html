@@ -93,6 +93,24 @@ i.m{background:#555}i.g{background:#b54708}i.r{background:var(--bad)}
  </div>
 </div>
 
+<h2>The bug</h2>
+<p>tomlkit is a Python library that reads TOML configuration files. Before any fix, it rejected this valid file:</p>
+<pre>[a]
+b.c = 1
+b.d = 2
+
+[x]
+y = 1
+
+[a.b.e]
+f = 3</pre>
+<p>It stopped with this error:</p>
+<pre>ParseError: Key "b" already exists. at line 9 col 0</pre>
+<p>The file is valid because the last header, <code>[a.b.e]</code>, adds a new table under <code>a.b</code>, which the dotted keys <code>b.c</code> and <code>b.d</code> had already created, even though another table, <code>[x]</code>, comes in between.</p>
+<p>"Fixed" means the file parses with the same data as Python's <code>tomllib</code>, and saving it gives back the original text.</p>
+<p>Every agent got this same ticket. The ticket was written for this test, not copied from the project's issue tracker.</p>
+<p>The fixes made tomlkit accept this file, and every fix also made it accept some similar files that are invalid. That is the finding in this report.</p>
+
 <div class="key" style="margin-top:14px"><b>Key.</b> "droid run 1, 2, 3" and "claude run 1, 2, 3" are three separate attempts by each AI agent, in the order they were run. "Maintainer fix" is the human fix the project shipped. "Unfixed code" is the library before any fix. "Invalid" means the file breaks the TOML rules.</div>
 
 <h2>1. Evidence ladder: what each check showed</h2>
